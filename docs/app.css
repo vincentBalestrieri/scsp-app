@@ -317,3 +317,17 @@ body.chat #toast, body.auth #toast { bottom: calc(90px + var(--sb)); }
   .onglets { justify-content: center; }
   .onglets a { flex: 0 0 120px; }
 }
+
+/* ---------- Entraînements ---------- */
+.ligne-seance { border-bottom: 1px solid var(--ligne); }
+.ligne-seance:last-child { border-bottom: 0; }
+.ligne-seance > .ligne-match { border-bottom: 0; }
+.ligne-seance .lm-heure { color: var(--vert); }
+.ligne-seance.annulee .lm-corps { opacity: .55; }
+.pres-ligne { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: 0 0 .7rem 57px; }
+.pres-ligne > span:first-child { font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pres-ligne.seule { padding: .45rem 0; border-bottom: 1px solid var(--ligne); }
+.pres-ligne.seule:last-child { border-bottom: 0; }
+.badge.annule { background: #fde4e7; color: var(--rouge); }
+.ajout-agenda { margin: .5rem 0 .1rem; }
+button.puce { cursor: pointer; }

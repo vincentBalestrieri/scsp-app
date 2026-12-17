@@ -46,6 +46,13 @@
   const opt = (v, label, actuel) => `<option value="${esc(v)}"${String(v) === String(actuel == null ? '' : actuel) ? ' selected' : ''}>${esc(label)}</option>`;
   const parId = (liste, id) => liste.find((x) => x.id === id);
   const fr = (a, b) => String(a || '').localeCompare(String(b || ''), 'fr', { sensitivity: 'base' });
+  function uuid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    const x = [...b].map((n) => n.toString(16).padStart(2, '0')).join('');
+    return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+  }
   const stock = {
     get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* stockage indisponible */ } },
@@ -138,10 +145,10 @@
   /* ================= État ================= */
   const S = {
     session: null, me: null, started: false,
-    cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [],
+    cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [], entr: [], pres: [],
     msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(),
     comptes: null, bureauFiltre: '', importPlan: null,
-    cal: { mode: 'avenir', filtre: null }, eqCat: null,
+    cal: { mode: 'avenir', filtre: null, type: 'tout' }, eqCat: null,
     authMode: 'login', recovery: false,
     channel: null, loadedAt: 0, pollTimer: null, pendingRender: false, nav: 0,
     installPrompt: null,
@@ -247,6 +254,49 @@
     ].filter(Boolean).join('\n');
   }
 
+  /* ---------- Entraînements : textes ---------- */
+  const LIEU_ENTR = 'Stade de la Moutte, Saint-Pourçain-sur-Sioule';
+  const horaire = (e) => `${hm(e.heure)}${e.fin ? ` – ${hm(e.fin)}` : ''}`;
+  const lieuCourt = (l) => String(l || '').split(',')[0];
+  const joueursCat = (cat) => S.joueurs.filter((j) => j.categorie === cat).sort(byNumNom);
+  const presDe = (eid, jid) => S.pres.find((p) => p.entrainement_id === eid && p.joueur_id === jid);
+  const mesJoueursSeance = (e) => mesJoueurs().filter((j) => j.categorie === e.categorie);
+  function comptePresences(e) {
+    const js = joueursCat(e.categorie);
+    let oui = 0;
+    let non = 0;
+    for (const j of js) {
+      const p = presDe(e.id, j.id);
+      if (p && p.reponse === 'present') oui += 1;
+      else if (p) non += 1;
+    }
+    return { total: js.length, oui, non, sans: js.length - oui - non };
+  }
+  function boutonsPresence(e, j) {
+    const p = presDe(e.id, j.id);
+    const r = p ? p.reponse : null;
+    const d = `data-entr="${e.id}" data-joueur="${j.id}"`;
+    return `<span class="rep"><button class="r-oui${r === 'present' ? ' on' : ''}" data-act="presence" ${d} data-rep="present">Présent</button><button class="r-non${r === 'absent' ? ' on' : ''}" data-act="presence" ${d} data-rep="absent">Absent</button></span>`;
+  }
+  function finSaison() {
+    const d = new Date();
+    return `${d.getMonth() >= 6 ? d.getFullYear() + 1 : d.getFullYear()}-06-30`;
+  }
+  function texteSeances(cat, row, pas, jours) {
+    const jourSem = (x) => new Intl.DateTimeFormat('fr-FR', { weekday: 'long' }).format(d8(x));
+    const heures = row.fin ? `de ${hm(row.heure)} à ${hm(row.fin)}` : `à ${hm(row.heure)}`;
+    const premier = jourAbsolu(jours[0]).toLowerCase();
+    const quand = jours.length > 1
+      ? `${pas === 14 ? `un ${jourSem(jours[0])} sur deux` : `tous les ${jourSem(jours[0])}s`} ${heures}, du ${premier} au ${jourAbsolu(jours[jours.length - 1]).toLowerCase()}`
+      : `${premier} ${heures}`;
+    return [
+      `⚽ Entraînement ${catNom(cat)} : ${quand}`,
+      row.lieu ? `📍 ${row.lieu}` : '',
+      row.note || '',
+      "Merci d'indiquer présent ou absent dans l'appli (onglet Agenda).",
+    ].filter(Boolean).join('\n');
+  }
+
   /* ================= Chargement des données ================= */
   const LOAD = {
     cats: async () => { S.cats = await q(sb.from('categories').select('id,nom,ordre,en_veille').order('ordre')); },
@@ -261,6 +311,19 @@
     conv: async () => { S.conv = await q(sb.from('convocations').select('match_id,joueur_id,reponse,repondu_par,repondu_le')); },
     joueurs: async () => { S.joueurs = await q(sb.from('joueurs').select('id,categorie,prenom,nom,numero,poste,compte')); },
     resp: async () => { S.resp = await q(sb.from('responsables').select('joueur_id,user_id')); },
+    // Entraînements des 2 semaines passées aux 10 prochaines, avec les réponses (par paquets : 1000 lignes au plus par requête).
+    entr: async () => {
+      const rows = await q(sb.from('entrainements').select('id,categorie,serie,jour,heure,fin,lieu,note,annule')
+        .gte('jour', addDays(today(), -14)).lte('jour', addDays(today(), 70)).order('jour').order('heure'));
+      const ids = rows.map((e) => e.id);
+      const paquets = [];
+      for (let i = 0; i < ids.length; i += 30) {
+        paquets.push(q(sb.from('presences').select('entrainement_id,joueur_id,reponse,repondu_par,repondu_le').in('entrainement_id', ids.slice(i, i + 30))));
+      }
+      const pres = await Promise.all(paquets);
+      S.entr = rows;
+      S.pres = pres.flat();
+    },
   };
   const reload = (...noms) => Promise.all(noms.map((n) => LOAD[n]()));
 
@@ -378,6 +441,18 @@
     if (S.channel) sb.removeChannel(S.channel);
     S.channel = sb.channel('scsp-direct')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'matchs' }, () => resync('matchs'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'entrainements' }, () => resync('entr'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'presences' }, (p) => {
+        const cle = (x) => `${x.entrainement_id}|${x.joueur_id}`;
+        if (p.eventType === 'DELETE') {
+          if (p.old) S.pres = S.pres.filter((x) => cle(x) !== cle(p.old));
+        } else {
+          S.pres = S.pres.filter((x) => cle(x) !== cle(p.new));
+          S.pres.push(p.new);
+          if (!parId(S.entr, p.new.entrainement_id) || !parId(S.joueurs, p.new.joueur_id)) resync('entr', 'joueurs');
+        }
+        planifierRendu();
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, (p) => {
         if (p.eventType === 'INSERT' && !S.profils.has(p.new.user_id)) resync('profils');
         if (p.eventType === 'INSERT') ajouterMessage(p.new, true);
@@ -470,7 +545,8 @@
     clearInterval(S.pollTimer);
     Object.assign(S, {
       session: null, me: null, started: false, cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [],
-      joueurs: [], resp: [], msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(), comptes: null, importPlan: null,
+      joueurs: [], resp: [], entr: [], pres: [], msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(), comptes: null, importPlan: null,
+      cal: { mode: 'avenir', filtre: null, type: 'tout' },
     });
     try { if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch (e) { /* rien */ }
   }
@@ -568,6 +644,9 @@
     discussions: { onglet: 'discussions', vue: vueDiscussions },
     fil: { onglet: 'discussions', retour: '#/discussions', vue: vueFil, chat: true },
     calendrier: { onglet: 'calendrier', vue: vueCalendrier },
+    seance: { onglet: 'calendrier', retour: '#/calendrier', vue: vueSeance },
+    entrainement: { onglet: 'calendrier', retour: '#/calendrier', vue: vueFormSeance, form: true },
+    'modif-seance': { onglet: 'calendrier', retour: 'seance', vue: vueFormSeance, form: true },
     match: { onglet: 'calendrier', retour: '#/calendrier', vue: vueMatch },
     convoquer: { onglet: 'calendrier', retour: 'match', vue: vueConvoquer, form: true },
     modifier: { onglet: 'calendrier', retour: 'match', vue: vueFormMatch, form: true },
@@ -587,7 +666,7 @@
 
   function coquille() {
     document.body.className = '';
-    const onglets = [['accueil', 'Accueil', IC.home], ['discussions', 'Discussions', IC.chat], ['calendrier', 'Calendrier', IC.cal], ['equipes', 'Équipes', IC.team]];
+    const onglets = [['accueil', 'Accueil', IC.home], ['discussions', 'Discussions', IC.chat], ['calendrier', 'Agenda', IC.cal], ['equipes', 'Équipes', IC.team]];
     if (isDir()) onglets.push(['bureau', 'Bureau', IC.desk]);
     root.innerHTML = `<header class="top">
         <button class="ic back" data-act="retour" aria-label="Retour" hidden>${IC.back}</button>
@@ -615,7 +694,7 @@
     document.getElementById('titre').textContent = out.titre || '';
     const back = root.querySelector('.back');
     back.hidden = !def.retour;
-    back.dataset.href = def.retour === 'match' ? `#/match/${enc(r.a || '')}` : def.retour || '';
+    back.dataset.href = def.retour === 'match' ? `#/match/${enc(r.a || '')}` : def.retour === 'seance' ? `#/seance/${enc(r.a || '')}` : def.retour || '';
     document.body.classList.toggle('chat', !!def.chat);
     root.querySelectorAll('#onglets a').forEach((a) => a.classList.toggle('actif', a.dataset.onglet === def.onglet));
     document.getElementById('moi').textContent = initiales();
@@ -672,6 +751,14 @@
           <div class="cc-info">${esc(jourLong(m.jour))}${m.heure ? ` · ${hm(m.heure)}` : ''}${m.rdv ? ` · RDV ${hm(m.rdv)}` : ''}<br>${esc(adversaireTexte(m))}</div>
           ${boutonsReponse(c)}</section>`;
       }
+    }
+
+    // Entraînements des 7 prochains jours : ceux de mes enfants (ou les miens) et ceux que j'encadre
+    const catsEntr = new Set([...mesJoueurs().map((j) => j.categorie), ...coachStrict()]);
+    const seances = S.entr.filter((e) => catsEntr.has(e.categorie) && e.jour >= t && e.jour <= addDays(t, 7)).slice(0, 6);
+    if (seances.length) {
+      h += `<h3 class="titre-section">Entraînements <a class="lien" href="#/calendrier">Agenda</a></h3>
+        <section class="carte liste-matchs">${seances.map((e) => ligneSeance(e, true)).join('')}</section>`;
     }
 
     // Coachs : matchs à convoquer dans les 10 jours
@@ -809,30 +896,130 @@
     const c = S.cal;
     const aDesCats = !isDir() && myCats().length > 0;
     if (!c.filtre) c.filtre = aDesCats ? 'mes' : 'tout';
-    let liste = S.matchs.filter((m) => (c.mode === 'avenir' ? m.jour >= t : m.jour < t));
-    if (c.filtre === 'mes') { const set = new Set(myCats()); liste = liste.filter((m) => !m.categorie || set.has(m.categorie)); }
-    else if (c.filtre !== 'tout') liste = liste.filter((m) => m.equipe === c.filtre);
-    if (c.mode === 'resultats') liste = liste.slice().sort((a, b) => cmpMatch(b, a));
+    const avenir = c.mode === 'avenir';
+    let matchs = avenir && c.type === 'entr' ? [] : S.matchs.filter((m) => (avenir ? m.jour >= t : m.jour < t));
+    let seances = !avenir || c.type === 'matchs' ? [] : S.entr.filter((e) => e.jour >= t);
+    if (c.filtre === 'mes') {
+      const set = new Set(myCats());
+      matchs = matchs.filter((m) => !m.categorie || set.has(m.categorie));
+      seances = seances.filter((e) => set.has(e.categorie));
+    } else if (c.filtre !== 'tout') {
+      const cat = (S.matchs.find((m) => m.equipe === c.filtre) || {}).categorie;
+      matchs = matchs.filter((m) => m.equipe === c.filtre);
+      seances = seances.filter((e) => e.categorie === cat);
+    }
+    const items = [
+      ...matchs.map((m) => ({ jour: m.jour, heure: hhmm(m.heure), html: () => ligneMatch(m, false) })),
+      ...seances.map((e) => ({ jour: e.jour, heure: hhmm(e.heure), html: () => ligneSeance(e, false) })),
+    ].sort((a, b) => (avenir ? 1 : -1) * (a.jour.localeCompare(b.jour) || a.heure.localeCompare(b.heure)));
 
-    let h = `<div class="segment"><button class="${c.mode === 'avenir' ? 'on' : ''}" data-act="cal-mode" data-mode="avenir">À venir</button><button class="${c.mode === 'resultats' ? 'on' : ''}" data-act="cal-mode" data-mode="resultats">Résultats</button></div>
-      <div class="filtres"><select data-change="cal-filtre" aria-label="Équipe">
+    let h = `<div class="segment"><button class="${avenir ? 'on' : ''}" data-act="cal-mode" data-mode="avenir">À venir</button><button class="${c.mode === 'resultats' ? 'on' : ''}" data-act="cal-mode" data-mode="resultats">Résultats</button></div>`;
+    if (avenir) {
+      h += `<div class="puces">${[['tout', 'Tout'], ['matchs', 'Matchs'], ['entr', 'Entraînements']]
+        .map(([k, l]) => `<button class="puce${c.type === k ? ' on' : ''}" data-act="cal-type" data-type="${k}">${l}</button>`).join('')}</div>`;
+    }
+    h += `<div class="filtres"><select data-change="cal-filtre" aria-label="Équipe">
         ${aDesCats ? opt('mes', 'Mes équipes', c.filtre) : ''}${opt('tout', 'Tout le club', c.filtre)}
-        ${equipesListe().map((e) => opt(e, e, c.filtre)).join('')}</select>
-        ${coachCats().length ? '<a class="btn sec" href="#/nouveau">Ajouter</a>' : ''}</div>`;
-    if (!liste.length) return { titre: 'Calendrier', html: `${h}<div class="vide">${c.mode === 'avenir' ? 'Rien de prévu.' : 'Pas encore de résultat.'}</div>` };
+        ${equipesListe().map((e) => opt(e, e, c.filtre)).join('')}</select></div>`;
+    if (coachCats().length) {
+      h += `<div class="boutons ajout-agenda"><a class="btn sec petit" href="#/entrainement">+ Entraînement</a><a class="btn sec petit" href="#/nouveau">+ Match ou événement</a></div>`;
+    }
+    if (!items.length) {
+      const vide = !avenir ? 'Pas encore de résultat.' : c.type === 'entr' ? "Pas d'entraînement programmé pour le moment." : 'Rien de prévu.';
+      return { titre: 'Agenda', html: `${h}<div class="vide">${vide}</div>` };
+    }
     let jour = '';
     let ouvert = false;
-    for (const m of liste) {
-      if (m.jour !== jour) {
+    for (const it of items) {
+      if (it.jour !== jour) {
         if (ouvert) h += '</section>';
-        jour = m.jour;
-        h += `<div class="jour-titre">${esc(jourLong(m.jour))}</div><section class="carte liste-matchs">`;
+        jour = it.jour;
+        h += `<div class="jour-titre">${esc(jourLong(it.jour))}</div><section class="carte liste-matchs">`;
         ouvert = true;
       }
-      h += ligneMatch(m, false);
+      h += it.html();
     }
     if (ouvert) h += '</section>';
-    return { titre: 'Calendrier', html: h };
+    return { titre: 'Agenda', html: h };
+  }
+
+  function ligneSeance(e, avecDate) {
+    const c = comptePresences(e);
+    const miens = e.jour >= today() && !e.annule ? mesJoueursSeance(e) : [];
+    const droite = e.annule ? '<span class="badge annule">Annulé</span>'
+      : (isCoach(e.categorie) || !miens.length) && c.total ? `<span class="conv-mini">${c.oui}/${c.total} prés.</span>` : '';
+    let h = `<div class="ligne-seance${e.annule ? ' annulee' : ''}"><a class="ligne-match" href="#/seance/${e.id}">
+      <div class="lm-heure">${hm(e.heure)}${avecDate ? `<small>${esc(jourCourt(e.jour))}</small>` : ''}</div>
+      <div class="lm-corps"><div class="lm-haut"><span>Entraînement ${esc(catNom(e.categorie))}</span></div>
+        <div class="lm-adv">${esc(lieuCourt(e.lieu) || 'Lieu à préciser')}</div>
+        <div class="lm-comp">${esc(horaire(e))}${e.note ? ` · ${esc(e.note)}` : ''}</div></div>
+      <div class="lm-droite">${droite}</div></a>`;
+    for (const j of miens) h += `<div class="pres-ligne"><span>${esc(j.prenom)}</span>${boutonsPresence(e, j)}</div>`;
+    return `${h}</div>`;
+  }
+
+  /* ---------- Fiche entraînement ---------- */
+  function vueSeance(r) {
+    const e = parId(S.entr, r.a);
+    if (!e) return { titre: 'Entraînement', html: '<div class="vide">Cette séance n\'existe plus.</div>' };
+    const gere = isCoach(e.categorie);
+    const futur = e.jour >= today();
+    let h = `<section class="carte entete-match"><div class="em-type">Entraînement ${e.annule ? '<span class="badge annule">Annulé</span>' : ''}</div>
+      <div class="em-affiche petit">${esc(catNom(e.categorie))}</div>
+      <div class="em-date">${esc(jourLong(e.jour))} · ${esc(horaire(e))}</div>
+      ${e.note ? `<div class="em-note">${linkify(esc(e.note))}</div>` : ''}</section>`;
+    h += `<section class="carte"><h3>Lieu</h3>${e.lieu ? `<p>${esc(e.lieu)}</p><div class="boutons"><a class="btn sec" href="https://www.google.com/maps/dir/?api=1&amp;destination=${enc(e.lieu)}" target="_blank" rel="noopener">Itinéraire</a></div>` : '<p class="discret">Lieu à préciser.</p>'}</section>`;
+
+    const miens = futur && !e.annule ? mesJoueursSeance(e) : [];
+    if (miens.length && !gere) {
+      h += `<section class="carte"><h3>${miens.length > 1 ? 'Mes réponses' : 'Ma réponse'}</h3>${miens.map((j) => `<div class="pres-ligne seule"><span>${esc(nomJoueur(j))}</span>${boutonsPresence(e, j)}</div>`).join('')}</section>`;
+    }
+
+    const js = joueursCat(e.categorie);
+    if (js.length && (gere || myCats().includes(e.categorie))) {
+      const c = comptePresences(e);
+      const peut = gere && futur && !e.annule;
+      h += `<section class="carte"><h3>Présences <span class="compte">${pluriel(c.total, 'joueur')}</span></h3>
+        <div class="resume"><span class="ok">${pluriel(c.oui, 'présent')}</span><span class="non">${pluriel(c.non, 'absent')}</span><span class="att">${c.sans} sans réponse</span></div><ul class="conv">`;
+      for (const j of js) {
+        const p = presDe(e.id, j.id);
+        h += `<li class="${p ? p.reponse : 'attente'}"><span class="nom">${esc(nomJoueur(j))}</span>${peut ? boutonsPresence(e, j) : `<span class="etat">${etatReponse(p && p.reponse)}</span>`}</li>`;
+      }
+      h += '</ul></section>';
+    }
+    if (gere) {
+      h += `<section class="carte"><h3>Gestion</h3><div class="boutons">
+        <a class="btn sec" href="#/modif-seance/${e.id}">Modifier</a>
+        ${futur ? `<button class="btn sec" data-act="annuler-seance" data-id="${e.id}">${e.annule ? 'Rétablir la séance' : 'Annuler la séance'}</button>` : ''}
+        <button class="btn danger" data-act="suppr-seance" data-id="${e.id}" data-portee="une">Supprimer</button>
+        ${e.serie ? `<button class="btn danger" data-act="suppr-seance" data-id="${e.id}" data-portee="suite">Supprimer celle-ci et les suivantes</button>` : ''}</div></section>`;
+    }
+    return { titre: `Entraînement ${catNom(e.categorie)}`, html: h };
+  }
+
+  function vueFormSeance(r) {
+    const e = r.nom === 'modif-seance' ? parId(S.entr, r.a) : null;
+    if (r.nom === 'modif-seance' && !e) return { titre: 'Entraînement', html: '<div class="vide">Cette séance n\'existe plus.</div>' };
+    const cats = coachCats().filter((c) => !enVeille(c));
+    if ((e && !isCoach(e.categorie)) || (!e && !cats.length)) return { titre: 'Entraînement', html: '<div class="vide">Réservé aux coachs et aux dirigeants.</div>' };
+    const v = e || { categorie: cats[0], jour: today(), heure: '18:00', fin: '19:30', lieu: LIEU_ENTR, note: '' };
+    let h = `<form class="carte" data-form="seance" data-id="${e ? e.id : ''}">`;
+    h += e ? `<p><b>Entraînement ${esc(catNom(e.categorie))}</b></p>`
+      : `<label class="champ"><span>Catégorie</span><select name="categorie">${S.cats.filter((c) => cats.includes(c.id)).map((c) => opt(c.id, c.nom, v.categorie)).join('')}</select></label>`;
+    h += `<label class="champ"><span>${e ? 'Date' : 'Date (première séance)'}</span><input type="date" name="jour" required value="${esc(v.jour)}"></label>
+      <div class="deux"><label class="champ"><span>Début</span><input type="time" name="heure" required value="${hhmm(v.heure)}"></label>
+      <label class="champ"><span>Fin</span><input type="time" name="fin" value="${hhmm(v.fin)}"></label></div>
+      <label class="champ"><span>Lieu</span><input name="lieu" maxlength="200" value="${esc(v.lieu)}"></label>
+      <label class="champ"><span>Infos (facultatif)</span><textarea name="note" rows="2" maxlength="500" placeholder="ex. Prévoir les chaussures stabilisées">${esc(v.note)}</textarea></label>`;
+    if (!e) {
+      h += `<label class="champ"><span>Répéter</span><select name="repetition">${opt('0', 'Une seule fois', '7')}${opt('7', 'Chaque semaine', '7')}${opt('14', 'Toutes les 2 semaines', '7')}</select></label>
+        <label class="champ"><span>Jusqu'au (si répété)</span><input type="date" name="jusqua" value="${finSaison()}"></label>
+        <label class="coche"><input type="checkbox" name="annoncer" checked> <span>Annoncer dans la discussion de la catégorie</span></label>`;
+    } else if (e.serie) {
+      h += `<div class="champ"><span>Appliquer les changements à</span><div class="radios"><label><input type="radio" name="portee" value="une" checked> Cette séance</label><label><input type="radio" name="portee" value="suite"> Celle-ci et les suivantes</label></div></div>`;
+    }
+    h += `<button class="btn plein">${e ? 'Enregistrer' : 'Programmer'}</button></form>`;
+    return { titre: e ? 'Modifier la séance' : 'Programmer un entraînement', html: h };
   }
 
   function ligneMatch(m, avecDate) {
@@ -1274,6 +1461,52 @@
     'verifier-statut': (el) => run(el, () => verifierStatut(true)),
     actualiser: (el) => run(el, async () => { S.comptes = null; await actualiser(true); toast('À jour'); }),
     'cal-mode': (el) => { S.cal.mode = el.dataset.mode; rendu(); },
+    'cal-type': (el) => { S.cal.type = el.dataset.type; rendu(); },
+    presence: (el) => run(el, async () => {
+      const eid = el.dataset.entr;
+      const jid = el.dataset.joueur;
+      const deja = presDe(eid, jid);
+      if (deja && deja.reponse === el.dataset.rep) {
+        await q(sb.from('presences').delete().eq('entrainement_id', eid).eq('joueur_id', jid));
+        S.pres = S.pres.filter((p) => !(p.entrainement_id === eid && p.joueur_id === jid));
+        toast('Réponse retirée');
+      } else {
+        const row = await q(sb.from('presences').upsert({ entrainement_id: eid, joueur_id: jid, reponse: el.dataset.rep }, { onConflict: 'entrainement_id,joueur_id' })
+          .select('entrainement_id,joueur_id,reponse,repondu_par,repondu_le').single());
+        S.pres = S.pres.filter((p) => !(p.entrainement_id === eid && p.joueur_id === jid)).concat(row);
+        toast(row.reponse === 'present' ? 'Présence notée' : 'Absence notée');
+      }
+      rendu();
+    }),
+    'annuler-seance': (el) => {
+      const e = parId(S.entr, el.dataset.id);
+      if (!e) return;
+      const annule = !e.annule;
+      const quand = `${jourAbsolu(e.jour).toLowerCase()} à ${hm(e.heure)}`;
+      if (!window.confirm(annule ? `Annuler l'entraînement ${catNom(e.categorie)} du ${quand} ? Un message sera posté dans la discussion ${catNom(e.categorie)}.` : 'Rétablir cette séance ? Un message sera posté dans la discussion.')) return;
+      run(el, async () => {
+        await q(sb.from('entrainements').update({ annule, maj_le: new Date().toISOString() }).eq('id', e.id).select('id').single());
+        const texte = annule ? `❌ Entraînement ${catNom(e.categorie)} du ${quand} annulé.` : `✅ L'entraînement ${catNom(e.categorie)} du ${quand} a bien lieu.`;
+        const msg = await q(sb.from('messages').insert({ fil: e.categorie, texte }).select('id,fil,user_id,texte,cree_le').single());
+        ajouterMessage(msg, false);
+        await reload('entr');
+        toast(annule ? 'Séance annulée' : 'Séance rétablie');
+        rendu();
+      });
+    },
+    'suppr-seance': (el) => {
+      const e = parId(S.entr, el.dataset.id);
+      if (!e) return;
+      const suite = el.dataset.portee === 'suite' && e.serie;
+      if (!window.confirm(suite ? 'Supprimer cette séance et toutes les suivantes de la série ?' : 'Supprimer cette séance ?')) return;
+      run(el, async () => {
+        if (suite) await q(sb.from('entrainements').delete().eq('serie', e.serie).gte('jour', e.jour));
+        else await q(sb.from('entrainements').delete().eq('id', e.id));
+        await reload('entr');
+        toast(suite ? 'Séances supprimées' : 'Séance supprimée');
+        location.hash = '#/calendrier';
+      });
+    },
     veille: (el) => run(el, async () => {
       const veille = el.dataset.val === '1';
       await q(sb.from('categories').update({ en_veille: veille }).eq('id', el.dataset.cat).select('id').single());
@@ -1491,6 +1724,57 @@
         }
         toast('Convocation enregistrée');
         location.hash = `#/match/${m.id}`;
+      });
+    },
+    seance: (f) => {
+      const e = f.elements;
+      const val = (n) => String(e[n] ? e[n].value : '').trim();
+      const id = f.dataset.id;
+      const row = { jour: val('jour'), heure: val('heure'), fin: val('fin') || null, lieu: val('lieu'), note: val('note'), maj_le: new Date().toISOString() };
+      if (!row.jour || !row.heure) { toast("Indiquez la date et l'heure", 'err'); return; }
+      if (row.fin && row.fin <= row.heure) { toast("L'heure de fin doit être après le début", 'err'); return; }
+      busy(f, async () => {
+        if (id) {
+          const avant = parId(S.entr, id);
+          if (avant && avant.serie && val('portee') === 'suite') {
+            const decalage = Math.round((d8(row.jour) - d8(avant.jour)) / 864e5);
+            const { jour, ...commun } = row;
+            if (!decalage) {
+              await q(sb.from('entrainements').update(commun).eq('serie', avant.serie).gte('jour', avant.jour));
+            } else {
+              const suite = await q(sb.from('entrainements').select('id,jour').eq('serie', avant.serie).gte('jour', avant.jour));
+              for (const x of suite) await q(sb.from('entrainements').update({ ...commun, jour: addDays(x.jour, decalage) }).eq('id', x.id));
+            }
+          } else {
+            await q(sb.from('entrainements').update(row).eq('id', id).select('id').single());
+          }
+          await reload('entr');
+          toast('Enregistré');
+          location.hash = `#/seance/${id}`;
+          return;
+        }
+        const cat = val('categorie');
+        const pas = parseInt(val('repetition'), 10) || 0;
+        const jours = [row.jour];
+        if (pas) {
+          const jusqua = val('jusqua');
+          if (!jusqua || jusqua <= row.jour) throw new Error('La date de fin doit être après la première séance.');
+          while (jours.length < 60) {
+            const suivant = addDays(jours[jours.length - 1], pas);
+            if (suivant > jusqua) break;
+            jours.push(suivant);
+          }
+        }
+        const serie = jours.length > 1 ? uuid() : null;
+        const crees = await q(sb.from('entrainements').insert(jours.map((jour) => ({ ...row, jour, categorie: cat, serie }))).select('id,jour'));
+        if (e.annoncer && e.annoncer.checked) {
+          const msg = await q(sb.from('messages').insert({ fil: cat, texte: texteSeances(cat, row, pas, jours) }).select('id,fil,user_id,texte,cree_le').single());
+          ajouterMessage(msg, false);
+        }
+        await reload('entr');
+        toast(jours.length > 1 ? `${jours.length} séances programmées` : 'Séance programmée');
+        const premiere = crees.slice().sort((a, b) => a.jour.localeCompare(b.jour))[0];
+        location.hash = premiere ? `#/seance/${premiere.id}` : '#/calendrier';
       });
     },
     match: (f) => {

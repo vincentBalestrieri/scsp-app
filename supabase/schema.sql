@@ -117,13 +117,42 @@ create table if not exists public.messages (
 );
 create index if not exists messages_fil on public.messages (fil, cree_le desc);
 
+-- Entraînements : une ligne par séance. Les séances programmées ensemble (chaque semaine…)
+-- partagent le même numéro de série, pour les modifier ou les supprimer d'un coup.
+create table if not exists public.entrainements (
+  id uuid primary key default gen_random_uuid(),
+  categorie text not null references public.categories (id) on delete cascade,
+  serie uuid,
+  jour date not null,
+  heure time not null,
+  fin time,
+  lieu text not null default '',
+  note text not null default '',
+  annule boolean not null default false,
+  maj_le timestamptz not null default now()
+);
+create index if not exists entrainements_jour on public.entrainements (jour);
+create index if not exists entrainements_serie on public.entrainements (serie);
+
+-- Présences aux entraînements : tous les joueurs de la catégorie sont attendus ;
+-- une ligne n'existe que quand quelqu'un a répondu (le joueur, un parent ou le coach).
+create table if not exists public.presences (
+  entrainement_id uuid not null references public.entrainements (id) on delete cascade,
+  joueur_id uuid not null references public.joueurs (id) on delete cascade,
+  reponse text not null check (reponse in ('present', 'absent')),
+  repondu_par uuid references public.profils (id) on delete set null,
+  repondu_le timestamptz not null default now(),
+  primary key (entrainement_id, joueur_id)
+);
+
 -- ---------- Accès de l'API ----------
 -- Donné explicitement : le projet n'ouvre pas les nouvelles tables à l'API automatiquement.
 -- Ce que chacun peut voir ou modifier est ensuite limité par les règles (RLS) plus bas.
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on
   public.categories, public.profils, public.adhesions, public.joueurs, public.responsables,
-  public.matchs, public.convocations, public.benevolat, public.messages
+  public.matchs, public.convocations, public.benevolat, public.messages,
+  public.entrainements, public.presences
   to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
@@ -187,6 +216,12 @@ $$;
 create or replace function public.coach_du_joueur (j uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.joueurs where id = j and public.est_coach (categorie));
+$$;
+
+-- Catégorie d'une séance d'entraînement.
+create or replace function public.cat_entrainement (e uuid) returns text
+language sql stable security definer set search_path = public as $$
+  select categorie from public.entrainements where id = e;
 $$;
 
 -- Foot à 11 : il faut un arbitre de touche.
@@ -286,6 +321,32 @@ create trigger convocation_reponse
   before update on public.convocations
   for each row execute function public.trace_reponse ();
 
+-- Réponse à un entraînement : le joueur doit être de la catégorie, la séance pas annulée ;
+-- on garde qui a répondu et quand.
+create or replace function public.verifier_presence () returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  e public.entrainements;
+  j public.joueurs;
+begin
+  select * into e from public.entrainements where id = new.entrainement_id;
+  select * into j from public.joueurs where id = new.joueur_id;
+  if e.id is null or j.id is null or j.categorie <> e.categorie then
+    raise exception 'Ce joueur n''est pas dans cette catégorie';
+  end if;
+  if e.annule then
+    raise exception 'Cette séance est annulée';
+  end if;
+  new.repondu_par := auth.uid ();
+  new.repondu_le := now();
+  return new;
+end $$;
+
+drop trigger if exists presence_verif on public.presences;
+create trigger presence_verif
+  before insert or update on public.presences
+  for each row execute function public.verifier_presence ();
+
 -- ---------- Gestion des comptes par les dirigeants ----------
 
 create or replace function public.gerer_compte (cible uuid, nouveau_statut text, nouveau_role text)
@@ -364,6 +425,8 @@ alter table public.matchs enable row level security;
 alter table public.convocations enable row level security;
 alter table public.benevolat enable row level security;
 alter table public.messages enable row level security;
+alter table public.entrainements enable row level security;
+alter table public.presences enable row level security;
 
 -- Catégories
 drop policy if exists categories_lire on public.categories;
@@ -470,19 +533,40 @@ create policy messages_supprimer on public.messages for delete to authenticated
   using (user_id = auth.uid () or public.est_dirigeant ());
 revoke update on public.messages from anon, authenticated;
 
+-- Entraînements : visibles dans la catégorie ; les coachs et les dirigeants les programment.
+drop policy if exists entrainements_lire on public.entrainements;
+create policy entrainements_lire on public.entrainements for select to authenticated
+  using (public.est_dirigeant () or public.dans_categorie (categorie));
+drop policy if exists entrainements_gerer on public.entrainements;
+create policy entrainements_gerer on public.entrainements for all to authenticated
+  using (public.est_dirigeant () or public.est_coach (categorie))
+  with check (public.est_dirigeant () or public.est_coach (categorie));
+
+-- Présences : visibles dans la catégorie ; le joueur, ses parents et le coach répondent.
+drop policy if exists presences_lire on public.presences;
+create policy presences_lire on public.presences for select to authenticated
+  using (public.est_dirigeant () or public.dans_categorie (public.cat_entrainement (entrainement_id))
+         or public.est_responsable (joueur_id) or public.est_moi (joueur_id));
+drop policy if exists presences_repondre on public.presences;
+create policy presences_repondre on public.presences for all to authenticated
+  using (public.est_dirigeant () or public.est_coach (public.cat_entrainement (entrainement_id))
+         or public.est_responsable (joueur_id) or public.est_moi (joueur_id))
+  with check (public.est_dirigeant () or public.est_coach (public.cat_entrainement (entrainement_id))
+         or public.est_responsable (joueur_id) or public.est_moi (joueur_id));
+
 -- Les fonctions utilisées par les règles doivent pouvoir être appelées par les membres connectés.
 grant execute on all functions in schema public to authenticated;
 
 -- Rien pour les visiteurs non connectés.
 revoke all on all tables in schema public from anon;
 
--- ---------- Temps réel (discussions, convocations, bénévoles, calendrier) ----------
+-- ---------- Temps réel (discussions, convocations, bénévoles, calendrier, entraînements) ----------
 
 do $$
 declare
   t text;
 begin
-  foreach t in array array['messages', 'convocations', 'benevolat', 'matchs'] loop
+  foreach t in array array['messages', 'convocations', 'benevolat', 'matchs', 'entrainements', 'presences'] loop
     begin
       execute format('alter publication supabase_realtime add table public.%I', t);
     exception when duplicate_object then null;
