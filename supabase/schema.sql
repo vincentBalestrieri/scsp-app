@@ -7,22 +7,25 @@
 -- ---------- Tables ----------
 
 -- Catégories : une par groupe d'âge, avec un fil de discussion chacune.
+-- « En veille » : pas d'équipe engagée pour le moment (la catégorie reste prête à redémarrer).
 create table if not exists public.categories (
   id text primary key,
   nom text not null,
   ordre int not null default 0
 );
+alter table public.categories add column if not exists en_veille boolean not null default false;
 
-insert into public.categories (id, nom, ordre) values
-  ('Seniors', 'Seniors', 1),
-  ('Seniors F', 'Seniors féminines', 2),
-  ('U15', 'U15', 3),
-  ('U15F', 'U15 féminines', 4),
-  ('U13', 'U13', 5),
-  ('U11', 'U11', 6),
-  ('U9', 'U9', 7),
-  ('U7', 'U7', 8)
-on conflict (id) do nothing;
+insert into public.categories (id, nom, ordre, en_veille) values
+  ('Seniors', 'Seniors', 1, false),
+  ('Seniors F', 'Seniors féminines', 2, false),
+  ('U18', 'U18', 3, true),
+  ('U15', 'U15', 4, false),
+  ('U15F', 'U15 féminines', 5, false),
+  ('U13', 'U13', 6, false),
+  ('U11', 'U11', 7, false),
+  ('U9', 'U9', 8, false),
+  ('U7', 'U7', 9, false)
+on conflict (id) do update set ordre = excluded.ordre;
 
 -- Profils : un par compte. Le premier compte créé devient administrateur.
 create table if not exists public.profils (

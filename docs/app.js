@@ -170,6 +170,8 @@
   const fils = () => ['general', ...(isDir() ? ['bureau'] : []), ...myCats()];
 
   const catNom = (id) => (S.cats.find((c) => c.id === id) || {}).nom || id || '';
+  const enVeille = (id) => !!(S.cats.find((c) => c.id === id) || {}).en_veille;
+  const badgeVeille = (id) => (enVeille(id) ? ' <span class="badge gris">en veille</span>' : '');
   const filNom = (f) => (f === 'general' ? 'Général' : f === 'bureau' ? 'Bureau' : catNom(f));
   const filAbrev = (f) => ({ general: 'Tous', bureau: 'Bur', Seniors: 'Sen', 'Seniors F': 'SenF' }[f] || f);
   const nomComplet = (p) => (p ? `${p.prenom || ''} ${p.nom || ''}`.trim() : '') || 'Sans nom';
@@ -247,7 +249,7 @@
 
   /* ================= Chargement des données ================= */
   const LOAD = {
-    cats: async () => { S.cats = await q(sb.from('categories').select('id,nom,ordre').order('ordre')); },
+    cats: async () => { S.cats = await q(sb.from('categories').select('id,nom,ordre,en_veille').order('ordre')); },
     profils: async () => {
       const rows = await q(sb.from('profils').select('id,prenom,nom,role,statut'));
       S.profils = new Map(rows.map((p) => [p.id, p]));
@@ -749,7 +751,7 @@
       const apercu = last ? esc(`${last.user_id === S.me.id ? 'Vous' : prenomDe(last.user_id)} : ${last.texte.slice(0, 90)}`) : '<span class="discret">Aucun message</span>';
       return `<a class="fil-ligne" href="#/fil/${enc(f)}">
         <div class="fil-avatar${f === 'general' ? ' gen' : f === 'bureau' ? ' bur' : ''}">${esc(filAbrev(f))}</div>
-        <div class="fil-corps"><div class="fil-nom">${esc(filNom(f))}</div><div class="fil-dernier">${apercu}</div></div>
+        <div class="fil-corps"><div class="fil-nom">${esc(filNom(f))}${badgeVeille(f)}</div><div class="fil-dernier">${apercu}</div></div>
         <div class="fil-droite">${last ? `<span class="fil-heure">${esc(quand(last.cree_le))}</span>` : ''}${n ? `<b class="pastille">${n > 99 ? '99+' : n}</b>` : ''}</div></a>`;
     }).join('');
     return {
@@ -1006,7 +1008,11 @@
     const joueurs = S.joueurs.filter((j) => j.categorie === cat).sort(byNumNom);
     const membres = S.adh.filter((a) => a.categorie === cat);
     const coachs = membres.filter((a) => a.fonction === 'coach').map((a) => nomDe(a.user_id));
-    let h = `<div class="puces">${cats.map((c) => `<a class="puce${c === cat ? ' on' : ''}" href="#/equipes/${enc(c)}">${esc(catNom(c))}</a>`).join('')}</div>`;
+    let h = `<div class="puces">${cats.map((c) => `<a class="puce${c === cat ? ' on' : ''}${enVeille(c) ? ' veille' : ''}" href="#/equipes/${enc(c)}">${esc(catNom(c))}</a>`).join('')}</div>`;
+    if (enVeille(cat)) {
+      h += `<section class="carte info"><p><b>${esc(catNom(cat))} en veille</b> : pas d'équipe engagée pour le moment. La catégorie reste prête : discussion, joueurs et calendrier fonctionnent dès qu'elle redémarre.</p>
+        ${isAdmin() ? `<button class="btn sec petit" data-act="veille" data-cat="${esc(cat)}" data-val="">Réactiver ${esc(catNom(cat))}</button>` : ''}</section>`;
+    }
     h += `<section class="carte"><h3>Encadrement</h3>${coachs.length ? `<p>${coachs.map(esc).join(', ')}</p>` : '<p class="discret">Aucun coach indiqué.</p>'}</section>`;
     h += `<section class="carte"><h3>Joueurs <span class="compte">${joueurs.length}</span></h3>`;
     if (coach) h += `<a class="btn sec petit" href="#/joueur/nouveau/${enc(cat)}">Ajouter un joueur</a>`;
@@ -1083,6 +1089,9 @@
         <a class="btn sec" href="#/nouveau">Ajouter un match ou un événement</a>
         <a class="btn sec" href="#/import">Mettre à jour le calendrier FFF</a>
         <button class="btn sec" data-act="actualiser">Actualiser</button></div></section>`;
+    h += `<h3 class="titre-section">Catégories</h3><section class="carte"><ul class="liste">${S.cats.map((c) => `<li><div class="ligne">
+        <span class="nom">${esc(c.nom)}<small>${c.en_veille ? "En veille : pas d'équipe engagée" : 'Active'}</small></span>
+        ${isAdmin() ? `<button class="lien" data-act="veille" data-cat="${esc(c.id)}" data-val="${c.en_veille ? '' : '1'}">${c.en_veille ? 'Réactiver' : 'Mettre en veille'}</button>` : ''}</div></li>`).join('')}</ul></section>`;
     h += `<h3 class="titre-section">Membres (${S.comptes.length - attente.length})</h3>
       <section class="carte"><input type="search" placeholder="Rechercher un nom ou un email" data-input="bureau-filtre" value="${esc(S.bureauFiltre)}" aria-label="Rechercher">
       <ul class="liste" id="liste-comptes">${listeComptesHtml()}</ul></section>`;
@@ -1265,6 +1274,13 @@
     'verifier-statut': (el) => run(el, () => verifierStatut(true)),
     actualiser: (el) => run(el, async () => { S.comptes = null; await actualiser(true); toast('À jour'); }),
     'cal-mode': (el) => { S.cal.mode = el.dataset.mode; rendu(); },
+    veille: (el) => run(el, async () => {
+      const veille = el.dataset.val === '1';
+      await q(sb.from('categories').update({ en_veille: veille }).eq('id', el.dataset.cat).select('id').single());
+      await reload('cats');
+      toast(veille ? `${catNom(el.dataset.cat)} mise en veille` : `${catNom(el.dataset.cat)} réactivée`);
+      rendu();
+    }),
     inscrire: (el) => run(el, async () => {
       const b = await q(sb.from('benevolat').insert({ match_id: el.dataset.match, poste: el.dataset.poste }).select('id,match_id,poste,user_id').single());
       S.benev = S.benev.filter((x) => x.id !== b.id).concat(b);

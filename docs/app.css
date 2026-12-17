@@ -156,6 +156,8 @@ textarea { resize: vertical; }
 .puces::-webkit-scrollbar { display: none; }
 .puce { flex: none; padding: .42rem .85rem; border-radius: 999px; background: #fff; color: var(--texte); border: 1.5px solid var(--ligne); font-weight: 600; font-size: .9rem; }
 .puce.on { background: var(--noir); color: #fff; border-color: var(--noir); }
+.puce.veille { border-style: dashed; color: var(--discret); }
+.puce.veille.on { color: #fff; }
 
 .segment { display: flex; background: #e4e4ea; border-radius: 10px; padding: 3px; margin-bottom: .6rem; }
 .segment button { flex: 1; border: 0; background: none; padding: .45rem; border-radius: 8px; font-weight: 650; color: #55555d; }
