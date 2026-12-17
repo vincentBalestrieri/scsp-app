@@ -114,6 +114,16 @@ create table if not exists public.messages (
 );
 create index if not exists messages_fil on public.messages (fil, cree_le desc);
 
+-- ---------- Accès de l'API ----------
+-- Donné explicitement : le projet n'ouvre pas les nouvelles tables à l'API automatiquement.
+-- Ce que chacun peut voir ou modifier est ensuite limité par les règles (RLS) plus bas.
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on
+  public.categories, public.profils, public.adhesions, public.joueurs, public.responsables,
+  public.matchs, public.convocations, public.benevolat, public.messages
+  to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+
 -- ---------- Fonctions d'accès ----------
 
 create or replace function public.est_valide () returns boolean
@@ -456,6 +466,9 @@ drop policy if exists messages_supprimer on public.messages;
 create policy messages_supprimer on public.messages for delete to authenticated
   using (user_id = auth.uid () or public.est_dirigeant ());
 revoke update on public.messages from anon, authenticated;
+
+-- Les fonctions utilisées par les règles doivent pouvoir être appelées par les membres connectés.
+grant execute on all functions in schema public to authenticated;
 
 -- Rien pour les visiteurs non connectés.
 revoke all on all tables in schema public from anon;
