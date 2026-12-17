@@ -46,6 +46,10 @@
   const opt = (v, label, actuel) => `<option value="${esc(v)}"${String(v) === String(actuel == null ? '' : actuel) ? ' selected' : ''}>${esc(label)}</option>`;
   const parId = (liste, id) => liste.find((x) => x.id === id);
   const fr = (a, b) => String(a || '').localeCompare(String(b || ''), 'fr', { sensitivity: 'base' });
+  const stock = {
+    get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* stockage indisponible */ } },
+  };
 
   const IC = {
     back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -269,8 +273,8 @@
 
   /* ---------- Messages lus / non lus ---------- */
   const cleLu = () => `scsp.lu.${S.me.id}`;
-  function luGet() { try { return JSON.parse(localStorage.getItem(cleLu()) || '{}'); } catch (e) { return {}; } }
-  function luSet(v) { try { localStorage.setItem(cleLu(), JSON.stringify(v)); } catch (e) { /* stockage plein */ } }
+  function luGet() { try { return JSON.parse(stock.get(cleLu()) || '{}'); } catch (e) { return {}; } }
+  function luSet(v) { stock.set(cleLu(), JSON.stringify(v)); }
   function initNonLus(rows) {
     S.last = {};
     S.unread = {};
@@ -723,7 +727,7 @@
 
   function banniereInstall() {
     const autonome = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-    if (autonome || localStorage.getItem('scsp.install.ferme')) return '';
+    if (autonome || stock.get('scsp.install.ferme')) return '';
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
     if (!ios && !S.installPrompt) return '';
     return `<section class="carte installer"><p>${ios ? 'Installez l\'appli : touchez <b>Partager</b> puis <b>Sur l\'écran d\'accueil</b>.' : 'Installez l\'appli sur votre téléphone pour l\'ouvrir en un geste.'}</p>
@@ -1393,7 +1397,7 @@
       S.installPrompt = null;
       rendu();
     },
-    'fermer-install': () => { localStorage.setItem('scsp.install.ferme', '1'); rendu(); },
+    'fermer-install': () => { stock.set('scsp.install.ferme', '1'); rendu(); },
     'suppr-compte': (el) => {
       if (!window.confirm('Supprimer définitivement votre compte ? Vos messages et inscriptions seront effacés. Cette action est irréversible.')) return;
       run(el, async () => {
@@ -1635,7 +1639,7 @@
     S.installPrompt = e;
     if (valide() && ['accueil', 'profil'].includes(route().nom)) planifierRendu();
   });
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  if (!CFG.demo && 'serviceWorker' in navigator && location.protocol === 'https:') {
     window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
   }
 
