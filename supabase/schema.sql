@@ -228,7 +228,7 @@ $$;
 create or replace function public.foot_a_11 (m public.matchs) returns boolean
 language sql stable as $$
   select coalesce(m.categorie, '') not in ('U13', 'U11', 'U9', 'U7')
-     and m.equipe <> 'Seniors F2'
+     and m.equipe not in ('Seniors F8', 'Seniors F2')
      and m.competition !~* '(^|[^A-Z0-9])A 8([^0-9]|$)';
 $$;
 
