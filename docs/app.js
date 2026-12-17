@@ -1,0 +1,1643 @@
+/* Appli SCSP – Sporting Club Saint-Pourcinois
+   Une seule appli pour tout le club : joueurs, parents, coachs et dirigeants.
+   Données et droits : Supabase (voir supabase/schema.sql). Aucun framework. */
+'use strict';
+(function () {
+  const VERSION = '1.0.0';
+  const CFG = window.SCSP_CONFIG || {};
+  const STADE = 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE';
+  const root = document.getElementById('app');
+  const toastEl = document.getElementById('toast');
+
+  /* ================= Outils ================= */
+  const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ESC[c]);
+  const enc = encodeURIComponent;
+  const pad = (n) => String(n).padStart(2, '0');
+  const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+  const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
+  const d8 = (s) => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d); };
+  const dateStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const today = () => dateStr(new Date());
+  const addDays = (s, n) => { const d = d8(s); d.setDate(d.getDate() + n); return dateStr(d); };
+  const fCourt = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+  const fLong = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const fLongAn = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const fDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  const jourCourt = (s) => fCourt.format(d8(s));
+  const jourAbsolu = (s) => { const d = d8(s); return cap((d.getFullYear() === new Date().getFullYear() ? fLong : fLongAn).format(d)); };
+  function jourLong(s) {
+    const t = today();
+    if (s === t) return "Aujourd'hui";
+    if (s === addDays(t, 1)) return 'Demain';
+    if (s === addDays(t, -1)) return 'Hier';
+    return jourAbsolu(s);
+  }
+  const hm = (t) => { if (!t) return ''; const [h, m] = String(t).split(':'); return `${Number(h)}h${m}`; };
+  const hhmm = (t) => (t ? String(t).slice(0, 5) : '');
+  const heureIso = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}h${pad(d.getMinutes())}`; };
+  function quand(iso) {
+    const j = dateStr(new Date(iso)), t = today();
+    if (j === t) return heureIso(iso);
+    if (j === addDays(t, -1)) return 'hier';
+    return jourCourt(j);
+  }
+  const linkify = (s) => s.replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]]/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+  const opt = (v, label, actuel) => `<option value="${esc(v)}"${String(v) === String(actuel == null ? '' : actuel) ? ' selected' : ''}>${esc(label)}</option>`;
+  const parId = (liste, id) => liste.find((x) => x.id === id);
+  const fr = (a, b) => String(a || '').localeCompare(String(b || ''), 'fr', { sensitivity: 'base' });
+
+  const IC = {
+    back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
+    home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/></svg>',
+    chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg>',
+    cal: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+    team: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M16 14.3c2.9.3 5 2.6 5 5.7"/></svg>',
+    desk: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5h6v2M3 13h18"/></svg>',
+    send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg>',
+  };
+
+  let toastTimer;
+  function toast(msg, type) {
+    toastEl.textContent = msg;
+    toastEl.className = `show ${type || ''}`;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.className = ''; }, type === 'err' ? 5000 : 2600);
+  }
+
+  function errMsg(e) {
+    if (!e) return 'Erreur inconnue.';
+    const code = String(e.code || e.error_code || '');
+    const m = String(e.message || e.msg || e);
+    const t = {
+      invalid_credentials: 'Email ou mot de passe incorrect.',
+      user_already_exists: 'Un compte existe déjà avec cet email : connectez-vous.',
+      email_exists: 'Un compte existe déjà avec cet email : connectez-vous.',
+      weak_password: 'Mot de passe trop faible : 8 caractères minimum.',
+      over_email_send_rate_limit: "Trop d'emails envoyés. Réessayez dans une heure.",
+      over_request_rate_limit: 'Trop de tentatives. Réessayez dans quelques minutes.',
+      email_address_invalid: 'Adresse email invalide.',
+      email_address_not_authorized: "L'envoi d'emails n'est pas encore activé pour le club : demandez à un dirigeant.",
+      email_not_confirmed: "Email pas encore confirmé : ouvrez le lien reçu par email.",
+      signup_disabled: 'Les inscriptions sont fermées pour le moment.',
+      same_password: "Le nouveau mot de passe doit être différent de l'ancien.",
+      session_not_found: 'Session expirée : reconnectez-vous.',
+      42501: "Vous n'avez pas les droits pour faire cela.",
+      23505: "C'est déjà enregistré.",
+      23503: 'Cet élément a été supprimé entre-temps.',
+      PGRST116: 'Élément introuvable ou accès refusé.',
+    };
+    if (t[code]) return t[code];
+    if (/Invalid login credentials/i.test(m)) return t.invalid_credentials;
+    if (/already (been )?registered/i.test(m)) return t.user_already_exists;
+    if (/row-level security|permission denied/i.test(m)) return t[42501];
+    if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return 'Pas de connexion internet. Réessayez.';
+    return m;
+  }
+
+  async function q(promise) {
+    const { data, error } = await promise;
+    if (error) throw error;
+    return data;
+  }
+
+  async function run(el, fn) {
+    if (el && el.dataset && el.dataset.occupe) return;
+    if (el && el.dataset) el.dataset.occupe = '1';
+    if (el && 'disabled' in el) el.disabled = true;
+    try {
+      await fn();
+    } catch (e) {
+      console.error(e);
+      toast(errMsg(e), 'err');
+    } finally {
+      if (el && el.dataset) delete el.dataset.occupe;
+      if (el && 'disabled' in el) el.disabled = false;
+    }
+  }
+  const busy = (form, fn) => run(form.querySelector('button:not([type=button])') || form, fn);
+
+  async function copier(texte) {
+    try {
+      await navigator.clipboard.writeText(texte);
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = texte;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    toast('Texte copié : collez-le où vous voulez');
+  }
+
+  /* ================= État ================= */
+  const S = {
+    session: null, me: null, started: false,
+    cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [],
+    msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(),
+    comptes: null, bureauFiltre: '', importPlan: null,
+    cal: { mode: 'avenir', filtre: null }, eqCat: null,
+    authMode: 'login', recovery: false,
+    channel: null, loadedAt: 0, pollTimer: null, pendingRender: false, nav: 0,
+    installPrompt: null,
+  };
+
+  let sb = null;
+  if (CFG.url && CFG.cle && window.supabase) {
+    sb = window.supabase.createClient(CFG.url, CFG.cle, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'scsp-auth' },
+    });
+  }
+
+  /* ---------- Règles (les mêmes que dans la base) ---------- */
+  const valide = () => !!S.me && S.me.statut === 'valide';
+  const isDir = () => valide() && (S.me.role === 'dirigeant' || S.me.role === 'admin');
+  const isAdmin = () => valide() && S.me.role === 'admin';
+  const adhDe = (uid) => S.adh.filter((a) => a.user_id === uid);
+  const ordreCats = (ids) => S.cats.filter((c) => ids.has(c.id)).map((c) => c.id);
+  const myCats = () => (isDir() ? S.cats.map((c) => c.id) : ordreCats(new Set(adhDe(S.me.id).map((a) => a.categorie))));
+  const coachDe = (cat) => adhDe(S.me.id).some((a) => a.categorie === cat && a.fonction === 'coach');
+  const isCoach = (cat) => isDir() || (!!cat && coachDe(cat));
+  const coachCats = () => (isDir() ? S.cats.map((c) => c.id) : ordreCats(new Set(adhDe(S.me.id).filter((a) => a.fonction === 'coach').map((a) => a.categorie))));
+  const coachStrict = () => ordreCats(new Set(adhDe(S.me.id).filter((a) => a.fonction === 'coach').map((a) => a.categorie)));
+  const mesJoueurs = () => S.joueurs.filter((j) => j.compte === S.me.id || S.resp.some((r) => r.joueur_id === j.id && r.user_id === S.me.id));
+  const placesPoste = (p) => ({ Buvette: 2, Installation: 3, Rangement: 3 }[p] || 1);
+  const fils = () => ['general', ...(isDir() ? ['bureau'] : []), ...myCats()];
+
+  const catNom = (id) => (S.cats.find((c) => c.id === id) || {}).nom || id || '';
+  const filNom = (f) => (f === 'general' ? 'Général' : f === 'bureau' ? 'Bureau' : catNom(f));
+  const filAbrev = (f) => ({ general: 'Tous', bureau: 'Bur', Seniors: 'Sen', 'Seniors F': 'SenF' }[f] || f);
+  const nomComplet = (p) => (p ? `${p.prenom || ''} ${p.nom || ''}`.trim() : '') || 'Sans nom';
+  const nomDe = (id) => { const p = S.profils.get(id); return p ? nomComplet(p) : 'Ancien membre'; };
+  const prenomDe = (id) => { const p = S.profils.get(id); return p ? p.prenom || nomComplet(p) : 'Ancien membre'; };
+  const nomJoueur = (j) => `${j.prenom || ''} ${j.nom || ''}`.trim();
+  const byNomP = (a, b) => fr(a.nom, b.nom) || fr(a.prenom, b.prenom);
+  const byNumNom = (a, b) => (a.numero == null) - (b.numero == null) || (a.numero || 0) - (b.numero || 0) || byNomP(a, b);
+  const cmpMatch = (a, b) => a.jour.localeCompare(b.jour) || hhmm(a.heure).localeCompare(hhmm(b.heure));
+  const comptesValides = () => [...S.profils.values()].filter((p) => p.statut === 'valide').sort(byNomP);
+
+  function rolesTexte(uid) {
+    const p = S.profils.get(uid);
+    const morceaux = [];
+    if (p && p.role === 'admin') morceaux.push('Administrateur');
+    else if (p && p.role === 'dirigeant') morceaux.push('Dirigeant');
+    const a = adhDe(uid);
+    for (const [f, label] of [['coach', 'Coach'], ['joueur', 'Joueur'], ['parent', 'Parent']]) {
+      const cats = ordreCats(new Set(a.filter((x) => x.fonction === f).map((x) => x.categorie)));
+      if (cats.length) morceaux.push(`${label} ${cats.map(catNom).join(', ')}`);
+    }
+    return morceaux.join(' · ');
+  }
+
+  /* ---------- Matchs : textes ---------- */
+  function titreCourt(m) {
+    if (m.type === 'Plateau') return `Plateau ${m.equipe}`;
+    if (m.type === 'Tournoi') return `Tournoi ${m.equipe}`;
+    return m.equipe || m.type;
+  }
+  function adversaireTexte(m) {
+    if (m.type === 'Match') return `${m.domicile ? 'contre' : 'chez'} ${m.adversaire || 'adversaire à préciser'}`;
+    if (m.type === 'Événement') return m.adversaire || (m.domicile ? 'Au stade' : m.lieu || '');
+    if (m.domicile) return m.adversaire ? `à domicile, avec ${m.adversaire}` : 'à domicile';
+    return m.adversaire ? `chez ${m.adversaire}` : '';
+  }
+  const badgeLieu = (m) => (m.type === 'Événement' ? '<span class="badge gris">Club</span>' : m.domicile ? '<span class="badge dom">Domicile</span>' : '<span class="badge ext">Extérieur</span>');
+  function scoreHtml(m) {
+    if (m.buts_pour == null || m.buts_contre == null) return '';
+    const cls = m.buts_pour > m.buts_contre ? 'victoire' : m.buts_pour < m.buts_contre ? 'defaite' : 'nul';
+    const txt = m.domicile ? `${m.buts_pour} – ${m.buts_contre}` : `${m.buts_contre} – ${m.buts_pour}`;
+    return `<span class="score ${cls}">${txt}</span>`;
+  }
+  function manqueBenevoles(m) {
+    let n = 0;
+    for (const p of m.postes_requis || []) n += Math.max(0, placesPoste(p) - S.benev.filter((b) => b.match_id === m.id && b.poste === p).length);
+    return n;
+  }
+  function lienFFF(m) {
+    if (!m.fff || !m.fff.startsWith('/competition/')) return '';
+    return `<a class="btn sec" href="${esc(`https://epreuves.fff.fr${m.fff}`)}" target="_blank" rel="noopener">Fiche FFF</a>`;
+  }
+  function equipesListe() {
+    const ordre = new Map(S.cats.map((c) => [c.id, c.ordre]));
+    const vu = new Map();
+    for (const m of S.matchs) if (m.equipe && m.type !== 'Événement' && !vu.has(m.equipe)) vu.set(m.equipe, ordre.get(m.categorie) || 99);
+    return [...vu.entries()].sort((a, b) => a[1] - b[1] || fr(a[0], b[0])).map((x) => x[0]);
+  }
+  function texteConvocation(m) {
+    const noms = S.conv.filter((c) => c.match_id === m.id)
+      .map((c) => parId(S.joueurs, c.joueur_id)).filter(Boolean).sort(byNomP).map(nomJoueur);
+    let quoi = '';
+    if (m.type === 'Match') quoi = m.domicile ? `SCSP – ${m.adversaire}` : `${m.adversaire} – SCSP`;
+    else quoi = adversaireTexte(m);
+    return [
+      `📣 Convocation ${titreCourt(m)}`,
+      `${jourAbsolu(m.jour)}${m.heure ? ` à ${hm(m.heure)}` : ''}${quoi ? ` : ${quoi}` : ''}`,
+      m.rdv ? `Rendez-vous à ${hm(m.rdv)}` : '',
+      m.lieu ? `Lieu : ${m.lieu}` : '',
+      `Convoqués (${noms.length}) : ${noms.join(', ')}`,
+      m.note || '',
+      "Merci de répondre Présent ou Absent dans l'appli SCSP.",
+    ].filter(Boolean).join('\n');
+  }
+
+  /* ================= Chargement des données ================= */
+  const LOAD = {
+    cats: async () => { S.cats = await q(sb.from('categories').select('id,nom,ordre').order('ordre')); },
+    profils: async () => {
+      const rows = await q(sb.from('profils').select('id,prenom,nom,role,statut'));
+      S.profils = new Map(rows.map((p) => [p.id, p]));
+      if (S.me && S.profils.get(S.me.id)) S.me = S.profils.get(S.me.id);
+    },
+    adh: async () => { S.adh = await q(sb.from('adhesions').select('user_id,categorie,fonction')); },
+    matchs: async () => { S.matchs = await q(sb.from('matchs').select('*,postes_requis').order('jour').order('heure', { nullsFirst: true })); },
+    benev: async () => { S.benev = await q(sb.from('benevolat').select('id,match_id,poste,user_id')); },
+    conv: async () => { S.conv = await q(sb.from('convocations').select('match_id,joueur_id,reponse,repondu_par,repondu_le')); },
+    joueurs: async () => { S.joueurs = await q(sb.from('joueurs').select('id,categorie,prenom,nom,numero,poste,compte')); },
+    resp: async () => { S.resp = await q(sb.from('responsables').select('joueur_id,user_id')); },
+  };
+  const reload = (...noms) => Promise.all(noms.map((n) => LOAD[n]()));
+
+  async function loadAll() {
+    await reload(...Object.keys(LOAD));
+    const rows = await q(sb.from('messages').select('id,fil,user_id,texte,cree_le').order('id', { ascending: false }).limit(300));
+    initNonLus(rows);
+    S.msgs = {};
+    S.plus = {};
+    S.loadedAt = Date.now();
+  }
+
+  /* ---------- Messages lus / non lus ---------- */
+  const cleLu = () => `scsp.lu.${S.me.id}`;
+  function luGet() { try { return JSON.parse(localStorage.getItem(cleLu()) || '{}'); } catch (e) { return {}; } }
+  function luSet(v) { try { localStorage.setItem(cleLu(), JSON.stringify(v)); } catch (e) { /* stockage plein */ } }
+  function initNonLus(rows) {
+    S.last = {};
+    S.unread = {};
+    const lu = luGet();
+    for (const m of rows) {
+      S.vus.add(m.id);
+      if (!S.last[m.fil]) S.last[m.fil] = m;
+    }
+    for (const f of Object.keys(S.last)) if (lu[f] == null) lu[f] = S.last[f].id; // premier lancement : tout est lu
+    for (const m of rows) if (m.id > (lu[m.fil] || 0) && m.user_id !== S.me.id) S.unread[m.fil] = (S.unread[m.fil] || 0) + 1;
+    luSet(lu);
+    majPastilles();
+  }
+  function marquerLu(fil) {
+    const lu = luGet();
+    const dernier = S.last[fil] ? S.last[fil].id : 0;
+    if ((lu[fil] || 0) < dernier) { lu[fil] = dernier; luSet(lu); }
+    S.unread[fil] = 0;
+    majPastilles();
+  }
+  function majPastilles() {
+    const mes = new Set(S.me ? fils() : []);
+    const total = Object.entries(S.unread).reduce((n, [f, v]) => n + (mes.has(f) ? v : 0), 0);
+    const p = document.getElementById('pastille');
+    if (p) { p.hidden = !total; p.textContent = total > 99 ? '99+' : String(total); }
+    try {
+      if (navigator.setAppBadge) { if (total) navigator.setAppBadge(total); else navigator.clearAppBadge(); }
+    } catch (e) { /* non pris en charge */ }
+  }
+
+  function ajouterMessage(m, direct) {
+    if (S.vus.has(m.id)) return;
+    S.vus.add(m.id);
+    const liste = S.msgs[m.fil];
+    if (liste) { liste.push(m); liste.sort((a, b) => a.id - b.id); }
+    if (!S.last[m.fil] || S.last[m.fil].id < m.id) S.last[m.fil] = m;
+    const regarde = filOuvert() === m.fil && !document.hidden;
+    if (regarde || m.user_id === S.me.id) marquerLu(m.fil);
+    else if (direct) { S.unread[m.fil] = (S.unread[m.fil] || 0) + 1; majPastilles(); }
+    if (filOuvert() === m.fil) majFil(m.user_id === S.me.id);
+    else if (route().nom === 'discussions') planifierRendu();
+  }
+  function retirerMessage(id) {
+    for (const f of Object.keys(S.msgs)) {
+      const avant = S.msgs[f].length;
+      S.msgs[f] = S.msgs[f].filter((m) => m.id !== id);
+      if (S.msgs[f].length !== avant) {
+        if (S.last[f] && S.last[f].id === id) S.last[f] = S.msgs[f][S.msgs[f].length - 1];
+        if (filOuvert() === f) majFil(false);
+      }
+    }
+    for (const f of Object.keys(S.last)) if (S.last[f] && S.last[f].id === id && !S.msgs[f]) delete S.last[f];
+    if (route().nom === 'discussions') planifierRendu();
+  }
+
+  async function chargerFil(fil) {
+    try {
+      const rows = await q(sb.from('messages').select('id,fil,user_id,texte,cree_le').eq('fil', fil).order('id', { ascending: false }).limit(50));
+      rows.reverse();
+      rows.forEach((m) => S.vus.add(m.id));
+      S.msgs[fil] = rows;
+      S.plus[fil] = rows.length === 50;
+      if (rows.length && (!S.last[fil] || S.last[fil].id < rows[rows.length - 1].id)) S.last[fil] = rows[rows.length - 1];
+      if (filOuvert() === fil) { majFil(true); marquerLu(fil); }
+    } catch (e) {
+      toast(errMsg(e), 'err');
+    }
+  }
+  async function chargerAnciens(fil, el) {
+    const liste = S.msgs[fil];
+    if (!liste || !liste.length) return;
+    await run(el, async () => {
+      const rows = await q(sb.from('messages').select('id,fil,user_id,texte,cree_le').eq('fil', fil).lt('id', liste[0].id).order('id', { ascending: false }).limit(50));
+      rows.reverse().forEach((m) => S.vus.add(m.id));
+      S.msgs[fil] = rows.concat(liste);
+      S.plus[fil] = rows.length === 50;
+      const boite = document.getElementById('fil');
+      const h = document.documentElement.scrollHeight;
+      if (boite) boite.innerHTML = filHtml(fil);
+      window.scrollTo(0, document.documentElement.scrollHeight - h);
+    });
+  }
+
+  /* ---------- Temps réel ---------- */
+  // Recharge quelques tables (regroupé) quand un changement fait référence à une donnée inconnue.
+  const aRecharger = new Set();
+  let resyncTimer = null;
+  function resync(...noms) {
+    noms.forEach((n) => aRecharger.add(n));
+    clearTimeout(resyncTimer);
+    resyncTimer = setTimeout(async () => {
+      const liste = [...aRecharger];
+      aRecharger.clear();
+      try { await reload(...liste); planifierRendu(); } catch (e) { /* réessai au prochain retour sur l'appli */ }
+    }, 400);
+  }
+
+  function ecouter() {
+    if (S.channel) sb.removeChannel(S.channel);
+    S.channel = sb.channel('scsp-direct')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'matchs' }, () => resync('matchs'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, (p) => {
+        if (p.eventType === 'INSERT' && !S.profils.has(p.new.user_id)) resync('profils');
+        if (p.eventType === 'INSERT') ajouterMessage(p.new, true);
+        else if (p.eventType === 'DELETE' && p.old) retirerMessage(p.old.id);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'convocations' }, (p) => {
+        const cle = (c) => `${c.match_id}|${c.joueur_id}`;
+        if (p.eventType === 'DELETE') {
+          if (p.old) S.conv = S.conv.filter((c) => cle(c) !== cle(p.old));
+        } else {
+          S.conv = S.conv.filter((c) => cle(c) !== cle(p.new));
+          S.conv.push(p.new);
+          if (!parId(S.joueurs, p.new.joueur_id) || !parId(S.matchs, p.new.match_id)) resync('joueurs', 'resp', 'matchs');
+          else if (p.eventType === 'INSERT' && mesJoueurs().some((j) => j.id === p.new.joueur_id)) {
+            const m = parId(S.matchs, p.new.match_id);
+            const j = parId(S.joueurs, p.new.joueur_id);
+            if (m && j) toast(`Nouvelle convocation : ${j.prenom}, ${titreCourt(m)} ${jourCourt(m.jour)}`);
+          }
+        }
+        planifierRendu();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'benevolat' }, (p) => {
+        if (p.eventType === 'DELETE') {
+          if (p.old) S.benev = S.benev.filter((b) => b.id !== p.old.id);
+        } else {
+          S.benev = S.benev.filter((b) => b.id !== p.new.id);
+          S.benev.push(p.new);
+          if (!parId(S.matchs, p.new.match_id)) resync('matchs');
+          if (!S.profils.has(p.new.user_id)) resync('profils');
+        }
+        planifierRendu();
+      })
+      .subscribe();
+  }
+
+  async function actualiser(forcer) {
+    if (!valide() || !document.getElementById('vue')) return;
+    if (!forcer && Date.now() - S.loadedAt < 60000) return;
+    try {
+      await loadAll();
+      const r = route();
+      if (r.nom === 'fil') chargerFil(r.a);
+      planifierRendu();
+    } catch (e) {
+      if (forcer) toast(errMsg(e), 'err');
+    }
+  }
+
+  /* ================= Connexion ================= */
+  function demarrer() {
+    if (!sb) { root.innerHTML = ecranConfig(); return; }
+    sb.auth.onAuthStateChange((event, session) => { setTimeout(() => surAuth(event, session), 0); });
+  }
+
+  async function surAuth(event, session) {
+    if (event === 'PASSWORD_RECOVERY') { S.recovery = true; S.session = session; afficherAuth(); return; }
+    if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') { if (session) S.session = session; return; }
+    if (!session) { arreter(); afficherAuth(); return; }
+    const meme = S.started && S.session && S.session.user.id === session.user.id;
+    S.session = session;
+    if (S.recovery) { afficherAuth(); return; }
+    if (!meme) await lancer();
+  }
+
+  async function lancer() {
+    S.started = true;
+    root.innerHTML = '<div class="splash"><img src="icons/logo.png" alt=""><p>Connexion…</p></div>';
+    try {
+      const me = await q(sb.from('profils').select('id,prenom,nom,role,statut').eq('id', S.session.user.id).maybeSingle());
+      if (!me) throw new Error("Votre profil n'a pas été trouvé. Déconnectez-vous puis réessayez.");
+      S.me = me;
+      if (me.statut !== 'valide') { afficherAttente(); return; }
+      await loadAll();
+      ecouter();
+      coquille();
+      rendu();
+    } catch (e) {
+      console.error(e);
+      S.started = false;
+      document.body.className = 'auth';
+      root.innerHTML = cadreAuth(`<h2>Oups</h2><p>${esc(errMsg(e))}</p>
+        <button class="btn plein" data-act="recharger">Réessayer</button>
+        <p class="bas"><button class="lien" data-act="deconnexion">Se déconnecter</button></p>`);
+    }
+  }
+
+  function arreter() {
+    S.authMode = 'login';
+    if (S.channel) { sb.removeChannel(S.channel); S.channel = null; }
+    clearInterval(S.pollTimer);
+    Object.assign(S, {
+      session: null, me: null, started: false, cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [],
+      joueurs: [], resp: [], msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(), comptes: null, importPlan: null,
+    });
+    try { if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch (e) { /* rien */ }
+  }
+
+  const cadreAuth = (inner) => `<div class="auth-page">
+      <div class="auth-logo"><img src="icons/logo.png" alt="Logo du SCSP"><h1>SCSP</h1><p>Sporting Club Saint-Pourcinois</p></div>
+      <div class="carte auth-carte">${inner}</div>
+      <p class="devise">Ensemble, tout devient possible</p>
+    </div>`;
+
+  function ecranConfig() {
+    document.body.className = 'auth';
+    return cadreAuth(`<h2>Bientôt prête</h2><p>L'appli n'est pas encore reliée à la base du club (fichier config.js à compléter).</p>`);
+  }
+
+  function afficherAuth() {
+    document.body.className = 'auth';
+    if (S.recovery) {
+      root.innerHTML = cadreAuth(`<form data-form="nouveau-mdp"><h2>Nouveau mot de passe</h2>
+        <label class="champ"><span>Nouveau mot de passe (8 caractères minimum)</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
+        <label class="champ"><span>Confirmez</span><input type="password" name="mdp2" minlength="8" required autocomplete="new-password"></label>
+        <button class="btn plein">Enregistrer</button></form>`);
+      return;
+    }
+    if (S.authMode === 'signup') {
+      root.innerHTML = cadreAuth(`<form data-form="signup"><h2>Créer un compte</h2>
+        <p class="discret">Pour les joueurs, parents, coachs et dirigeants du club. Un dirigeant valide chaque compte.</p>
+        <div class="deux"><label class="champ"><span>Prénom</span><input name="prenom" required maxlength="60" autocomplete="given-name"></label>
+        <label class="champ"><span>Nom</span><input name="nom" required maxlength="60" autocomplete="family-name"></label></div>
+        <label class="champ"><span>Email</span><input type="email" name="email" required autocomplete="email"></label>
+        <label class="champ"><span>Mot de passe (8 caractères minimum)</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
+        <label class="champ"><span>Qui êtes-vous au club ?</span><textarea name="demande" rows="2" maxlength="300" required placeholder="ex. Parent de Léo (U13), joueur Seniors 2, coach U11…"></textarea></label>
+        <label class="coche"><input type="checkbox" name="rgpd" required> <span>J'accepte que mon nom, mon prénom et mon email servent au club pour organiser les équipes. Données hébergées en Europe, jamais revendues, supprimables à tout moment depuis mon profil.</span></label>
+        <button class="btn plein">Créer mon compte</button>
+        <p class="bas"><button type="button" class="lien" data-act="auth-mode" data-mode="login">J'ai déjà un compte</button></p></form>`);
+      return;
+    }
+    if (S.authMode === 'reset') {
+      root.innerHTML = cadreAuth(`<form data-form="reset"><h2>Mot de passe oublié</h2>
+        <p class="discret">Recevez un lien par email pour choisir un nouveau mot de passe. Si rien n'arrive, demandez à un dirigeant.</p>
+        <label class="champ"><span>Email</span><input type="email" name="email" required autocomplete="email"></label>
+        <button class="btn plein">Recevoir le lien</button>
+        <p class="bas"><button type="button" class="lien" data-act="auth-mode" data-mode="login">Retour à la connexion</button></p></form>`);
+      return;
+    }
+    root.innerHTML = cadreAuth(`<form data-form="login"><h2>Connexion</h2>
+      <label class="champ"><span>Email</span><input type="email" name="email" required autocomplete="email"></label>
+      <label class="champ"><span>Mot de passe</span><input type="password" name="mdp" required autocomplete="current-password"></label>
+      <button class="btn plein">Se connecter</button>
+      <p class="bas"><button type="button" class="lien" data-act="auth-mode" data-mode="signup">Créer un compte</button> · <button type="button" class="lien" data-act="auth-mode" data-mode="reset">Mot de passe oublié ?</button></p></form>`);
+  }
+
+  function afficherAttente() {
+    document.body.className = 'auth';
+    const refuse = S.me.statut === 'refuse';
+    root.innerHTML = cadreAuth(refuse
+      ? `<h2>Demande non acceptée</h2><p>Un dirigeant n'a pas validé votre compte. Contactez le club si c'est une erreur.</p>
+         <p class="bas"><button class="lien" data-act="deconnexion">Se déconnecter</button></p>`
+      : `<h2>Compte en attente</h2><p>Merci ${esc(S.me.prenom)} ! Un dirigeant du club doit valider votre compte.</p>
+         <p>Vous verrez ensuite les discussions, les convocations et le calendrier de vos équipes.</p>
+         <button class="btn plein" data-act="verifier-statut">Vérifier maintenant</button>
+         <p class="bas"><button class="lien" data-act="deconnexion">Se déconnecter</button></p>`);
+    clearInterval(S.pollTimer);
+    if (!refuse) S.pollTimer = setInterval(() => verifierStatut(false), 30000);
+  }
+
+  async function verifierStatut(manuel) {
+    try {
+      const me = await q(sb.from('profils').select('id,prenom,nom,role,statut').eq('id', S.session.user.id).maybeSingle());
+      if (me && me.statut === 'valide') {
+        clearInterval(S.pollTimer);
+        S.started = false;
+        await lancer();
+      } else if (me && me.statut === 'refuse') {
+        S.me = me;
+        afficherAttente();
+      } else if (manuel) {
+        toast('Pas encore validé. Vous pouvez fermer l\'appli, on vous attend !');
+      }
+    } catch (e) {
+      if (manuel) toast(errMsg(e), 'err');
+    }
+  }
+
+  /* ================= Navigation ================= */
+  function route() {
+    const h = location.hash.replace(/^#\/?/, '');
+    const p = h.split('/').map((x) => { try { return decodeURIComponent(x); } catch (e) { return x; } });
+    return { nom: p[0] || 'accueil', a: p[1], b: p[2] };
+  }
+  const filOuvert = () => { const r = route(); return r.nom === 'fil' && document.getElementById('fil') ? r.a : null; };
+
+  const ROUTES = {
+    accueil: { onglet: 'accueil', vue: vueAccueil },
+    discussions: { onglet: 'discussions', vue: vueDiscussions },
+    fil: { onglet: 'discussions', retour: '#/discussions', vue: vueFil, chat: true },
+    calendrier: { onglet: 'calendrier', vue: vueCalendrier },
+    match: { onglet: 'calendrier', retour: '#/calendrier', vue: vueMatch },
+    convoquer: { onglet: 'calendrier', retour: 'match', vue: vueConvoquer, form: true },
+    modifier: { onglet: 'calendrier', retour: 'match', vue: vueFormMatch, form: true },
+    nouveau: { onglet: 'calendrier', retour: '#/calendrier', vue: vueFormMatch, form: true },
+    equipes: { onglet: 'equipes', vue: vueEquipes },
+    joueur: { onglet: 'equipes', retour: '#/equipes', vue: vueJoueur, form: true },
+    bureau: { onglet: 'bureau', vue: vueBureau },
+    compte: { onglet: 'bureau', retour: '#/bureau', vue: vueCompte, form: true },
+    import: { onglet: 'bureau', retour: '#/bureau', vue: vueImport, form: true },
+    profil: { onglet: '', retour: '#/accueil', vue: vueProfil, form: true },
+  };
+
+  function initiales() {
+    const i = `${(S.me.prenom || '').charAt(0)}${(S.me.nom || '').charAt(0)}`.toUpperCase();
+    return i || '?';
+  }
+
+  function coquille() {
+    document.body.className = '';
+    const onglets = [['accueil', 'Accueil', IC.home], ['discussions', 'Discussions', IC.chat], ['calendrier', 'Calendrier', IC.cal], ['equipes', 'Équipes', IC.team]];
+    if (isDir()) onglets.push(['bureau', 'Bureau', IC.desk]);
+    root.innerHTML = `<header class="top">
+        <button class="ic back" data-act="retour" aria-label="Retour" hidden>${IC.back}</button>
+        <img class="logo" src="icons/logo.png" alt="">
+        <div class="titres"><div class="t1">SCSP</div><div class="t2" id="titre"></div></div>
+        <a class="moi" href="#/profil" aria-label="Mon profil" id="moi">${esc(initiales())}</a>
+      </header>
+      <main id="vue"></main>
+      <nav class="onglets" id="onglets">${onglets.map(([id, label, ic]) => `<a href="#/${id}" data-onglet="${id}">${ic}<span>${label}</span>${id === 'discussions' ? '<b class="pastille" id="pastille" hidden></b>' : ''}</a>`).join('')}</nav>`;
+    majPastilles();
+  }
+
+  function rendu() {
+    const vue = document.getElementById('vue');
+    if (!valide() || !vue) return;
+    const r = route();
+    const def = ROUTES[r.nom] || ROUTES.accueil;
+    let out;
+    try {
+      out = def.vue(r);
+    } catch (e) {
+      console.error(e);
+      out = { html: `<div class="vide">Erreur d'affichage : ${esc(e.message)}</div>` };
+    }
+    document.getElementById('titre').textContent = out.titre || '';
+    const back = root.querySelector('.back');
+    back.hidden = !def.retour;
+    back.dataset.href = def.retour === 'match' ? `#/match/${enc(r.a || '')}` : def.retour || '';
+    document.body.classList.toggle('chat', !!def.chat);
+    root.querySelectorAll('#onglets a').forEach((a) => a.classList.toggle('actif', a.dataset.onglet === def.onglet));
+    document.getElementById('moi').textContent = initiales();
+    vue.innerHTML = out.html;
+    if (out.apres) out.apres(vue);
+    majPastilles();
+  }
+
+  let renduTimer = null;
+  function planifierRendu() {
+    clearTimeout(renduTimer);
+    renduTimer = setTimeout(() => {
+      const def = ROUTES[route().nom] || ROUTES.accueil;
+      if (def.chat || !document.getElementById('vue')) return;
+      const a = document.activeElement;
+      if (def.form || (a && a.closest && a.closest('#vue') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) { S.pendingRender = true; return; }
+      const y = window.scrollY;
+      rendu();
+      window.scrollTo(0, y);
+    }, 150);
+  }
+
+  window.addEventListener('hashchange', () => {
+    S.nav += 1;
+    S.pendingRender = false;
+    rendu();
+    window.scrollTo(0, 0);
+  });
+
+  /* ================= Vues ================= */
+
+  /* ---------- Accueil ---------- */
+  function vueAccueil() {
+    const t = today();
+    const dans21 = addDays(t, 21);
+    const cats = new Set(myCats());
+    let h = `<section class="bonjour"><h2>Bonjour ${esc(S.me.prenom)} !</h2><p>${esc(rolesTexte(S.me.id) || "Bienvenue dans l'appli du club.")}</p></section>`;
+    h += banniereInstall();
+    if (!isDir() && !cats.size) {
+      h += `<section class="carte info"><p>Un dirigeant doit encore vous rattacher à une catégorie (joueur, parent ou coach). En attendant, vous avez la discussion Générale et le calendrier du club.</p></section>`;
+    }
+
+    // Convocations de mes enfants (ou de moi)
+    const ids = new Set(mesJoueurs().map((j) => j.id));
+    const convs = S.conv.filter((c) => ids.has(c.joueur_id))
+      .map((c) => ({ c, m: parId(S.matchs, c.match_id), j: parId(S.joueurs, c.joueur_id) }))
+      .filter((x) => x.m && x.j && x.m.jour >= t)
+      .sort((a, b) => cmpMatch(a.m, b.m));
+    if (convs.length) {
+      h += '<h3 class="titre-section">Convocations</h3>';
+      for (const { c, m, j } of convs) {
+        h += `<section class="carte conv-carte ${c.reponse || 'attente'}">
+          <a class="cc-haut" href="#/match/${m.id}"><b>${esc(nomJoueur(j))}</b> · ${esc(titreCourt(m))}</a>
+          <div class="cc-info">${esc(jourLong(m.jour))}${m.heure ? ` · ${hm(m.heure)}` : ''}${m.rdv ? ` · RDV ${hm(m.rdv)}` : ''}<br>${esc(adversaireTexte(m))}</div>
+          ${boutonsReponse(c)}</section>`;
+      }
+    }
+
+    // Coachs : matchs à convoquer dans les 10 jours
+    const mesCoach = new Set(coachStrict());
+    if (mesCoach.size) {
+      const aConvoquer = S.matchs.filter((m) => m.categorie && mesCoach.has(m.categorie) && m.jour >= t && m.jour <= addDays(t, 10));
+      if (aConvoquer.length) {
+        h += '<h3 class="titre-section">Mes équipes</h3><section class="carte">';
+        for (const m of aConvoquer) {
+          const cs = S.conv.filter((c) => c.match_id === m.id);
+          const oui = cs.filter((c) => c.reponse === 'present').length;
+          h += `<div class="besoin-ligne"><div><b>${esc(titreCourt(m))}</b> · ${esc(jourCourt(m.jour))}${m.heure ? ` ${hm(m.heure)}` : ''}<br>
+            <span class="discret">${cs.length ? `${oui} présent${oui > 1 ? 's' : ''} sur ${pluriel(cs.length, 'convoqué')}` : 'Personne de convoqué'}</span></div>
+            <a class="btn petit${cs.length ? ' sec' : ''}" href="#/${cs.length ? 'match' : 'convoquer'}/${m.id}">${cs.length ? 'Voir' : 'Convoquer'}</a></div>`;
+        }
+        h += '</section>';
+      }
+    }
+
+    // Prochains rendez-vous
+    const prochains = S.matchs.filter((m) => m.jour >= t && (isDir() || !m.categorie || cats.has(m.categorie))).slice(0, 6);
+    h += `<h3 class="titre-section">Prochains rendez-vous <a class="lien" href="#/calendrier">Tout voir</a></h3>
+      <section class="carte liste-matchs">${prochains.map((m) => ligneMatch(m, true)).join('') || '<p class="discret">Rien de prévu pour le moment.</p>'}</section>`;
+
+    // Bénévoles recherchés
+    const besoins = [];
+    for (const m of S.matchs) {
+      if (m.jour < t || m.jour > dans21) continue;
+      const maCat = isDir() || !m.categorie || cats.has(m.categorie);
+      for (const p of m.postes_requis || []) {
+        if (!maCat && !(m.domicile && p === 'Buvette')) continue;
+        const pris = S.benev.filter((b) => b.match_id === m.id && b.poste === p);
+        const reste = placesPoste(p) - pris.length;
+        if (reste > 0 && !pris.some((b) => b.user_id === S.me.id)) besoins.push({ m, p, reste });
+      }
+    }
+    if (besoins.length) {
+      h += '<h3 class="titre-section">On a besoin de vous</h3><section class="carte">';
+      h += besoins.slice(0, 12).map(({ m, p, reste }) => `<div class="besoin-ligne"><div><b>${esc(p)}</b> · ${esc(jourCourt(m.jour))}${m.heure ? ` ${hm(m.heure)}` : ''}${reste > 1 ? ` · ${reste} places` : ''}<br>
+        <a class="discret" href="#/match/${m.id}">${esc(titreCourt(m))} ${esc(adversaireTexte(m))}</a></div>
+        <button class="btn petit" data-act="inscrire" data-match="${m.id}" data-poste="${esc(p)}">Je m'inscris</button></div>`).join('');
+      if (besoins.length > 12) h += `<p class="discret">Et ${besoins.length - 12} autres dans le calendrier.</p>`;
+      h += '</section>';
+    }
+
+    // Mes coups de main
+    const miens = S.benev.filter((b) => b.user_id === S.me.id)
+      .map((b) => ({ b, m: parId(S.matchs, b.match_id) })).filter((x) => x.m && x.m.jour >= t).sort((a, b) => cmpMatch(a.m, b.m));
+    if (miens.length) {
+      h += `<h3 class="titre-section">Mes coups de main</h3><section class="carte">${miens.map(({ b, m }) => `<a class="besoin-ligne" href="#/match/${m.id}"><div><b>${esc(b.poste)}</b> · ${esc(jourCourt(m.jour))}${m.heure ? ` ${hm(m.heure)}` : ''}<br>
+        <span class="discret">${esc(titreCourt(m))} ${esc(adversaireTexte(m))}</span></div></a>`).join('')}</section>`;
+    }
+    return { titre: 'Accueil', html: h };
+  }
+
+  function banniereInstall() {
+    const autonome = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    if (autonome || localStorage.getItem('scsp.install.ferme')) return '';
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    if (!ios && !S.installPrompt) return '';
+    return `<section class="carte installer"><p>${ios ? 'Installez l\'appli : touchez <b>Partager</b> puis <b>Sur l\'écran d\'accueil</b>.' : 'Installez l\'appli sur votre téléphone pour l\'ouvrir en un geste.'}</p>
+      ${ios ? '' : '<button class="btn petit" data-act="installer">Installer</button>'}
+      <button class="lien" data-act="fermer-install" aria-label="Fermer">Fermer</button></section>`;
+  }
+
+  function boutonsReponse(c) {
+    const d = `data-match="${c.match_id}" data-joueur="${c.joueur_id}"`;
+    return `<span class="rep"><button class="r-oui${c.reponse === 'present' ? ' on' : ''}" data-act="repondre" ${d} data-rep="present">Présent</button><button class="r-non${c.reponse === 'absent' ? ' on' : ''}" data-act="repondre" ${d} data-rep="absent">Absent</button></span>`;
+  }
+  const etatReponse = (r) => (r === 'present' ? 'Présent' : r === 'absent' ? 'Absent' : 'Sans réponse');
+
+  /* ---------- Discussions ---------- */
+  function vueDiscussions() {
+    const lignes = fils().map((f) => {
+      const last = S.last[f];
+      const n = S.unread[f] || 0;
+      const apercu = last ? esc(`${last.user_id === S.me.id ? 'Vous' : prenomDe(last.user_id)} : ${last.texte.slice(0, 90)}`) : '<span class="discret">Aucun message</span>';
+      return `<a class="fil-ligne" href="#/fil/${enc(f)}">
+        <div class="fil-avatar${f === 'general' ? ' gen' : f === 'bureau' ? ' bur' : ''}">${esc(filAbrev(f))}</div>
+        <div class="fil-corps"><div class="fil-nom">${esc(filNom(f))}</div><div class="fil-dernier">${apercu}</div></div>
+        <div class="fil-droite">${last ? `<span class="fil-heure">${esc(quand(last.cree_le))}</span>` : ''}${n ? `<b class="pastille">${n > 99 ? '99+' : n}</b>` : ''}</div></a>`;
+    }).join('');
+    return {
+      titre: 'Discussions',
+      html: `<section class="carte liste-fils">${lignes}</section>
+        <p class="discret centre">Chaque catégorie a sa discussion : seuls ses joueurs, parents et coachs (et les dirigeants) la voient.</p>`,
+    };
+  }
+
+  function vueFil(r) {
+    const fil = r.a;
+    if (!fils().includes(fil)) return { titre: 'Discussion', html: "<div class=\"vide\">Vous n'avez pas accès à cette discussion.</div>" };
+    if (!S.msgs[fil]) chargerFil(fil);
+    return {
+      titre: filNom(fil),
+      html: `<div class="fil" id="fil" data-fil="${esc(fil)}">${S.msgs[fil] ? filHtml(fil) : '<div class="vide">Chargement…</div>'}</div>
+        <form class="saisie" data-form="message" autocomplete="off">
+          <textarea name="texte" rows="1" maxlength="2000" placeholder="Votre message…" aria-label="Votre message" required></textarea>
+          <button class="ic envoyer" aria-label="Envoyer">${IC.send}</button>
+        </form>`,
+      apres: () => { window.scrollTo(0, document.documentElement.scrollHeight); if (S.msgs[fil]) marquerLu(fil); },
+    };
+  }
+
+  function filHtml(fil) {
+    const liste = S.msgs[fil] || [];
+    let h = S.plus[fil] ? `<button class="lien plus" data-act="plus-anciens" data-fil="${esc(fil)}">Voir les messages précédents</button>` : '';
+    if (!liste.length) h += '<div class="vide">Aucun message pour l\'instant. Lancez la discussion !</div>';
+    let jour = '';
+    for (const m of liste) {
+      const j = dateStr(new Date(m.cree_le));
+      if (j !== jour) { jour = j; h += `<div class="sep-jour">${esc(jourLong(j))}</div>`; }
+      const moi = m.user_id === S.me.id;
+      const peut = moi || isDir();
+      h += `<div class="bulle${moi ? ' moi' : ''}"${peut ? ' data-act="bulle"' : ''}>
+        ${moi ? '' : `<div class="auteur">${esc(nomDe(m.user_id))}</div>`}
+        <div class="texte">${linkify(esc(m.texte))}</div>
+        <div class="heure">${heureIso(m.cree_le)}</div>
+        ${peut ? `<button class="suppr" data-act="suppr-msg" data-id="${m.id}">Supprimer</button>` : ''}</div>`;
+    }
+    return h;
+  }
+
+  function majFil(versLeBas) {
+    const boite = document.getElementById('fil');
+    if (!boite) return;
+    const enBas = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 140;
+    boite.innerHTML = filHtml(boite.dataset.fil);
+    if (versLeBas || enBas) window.scrollTo(0, document.documentElement.scrollHeight);
+  }
+
+  /* ---------- Calendrier ---------- */
+  function vueCalendrier() {
+    const t = today();
+    const c = S.cal;
+    const aDesCats = !isDir() && myCats().length > 0;
+    if (!c.filtre) c.filtre = aDesCats ? 'mes' : 'tout';
+    let liste = S.matchs.filter((m) => (c.mode === 'avenir' ? m.jour >= t : m.jour < t));
+    if (c.filtre === 'mes') { const set = new Set(myCats()); liste = liste.filter((m) => !m.categorie || set.has(m.categorie)); }
+    else if (c.filtre !== 'tout') liste = liste.filter((m) => m.equipe === c.filtre);
+    if (c.mode === 'resultats') liste = liste.slice().sort((a, b) => cmpMatch(b, a));
+
+    let h = `<div class="segment"><button class="${c.mode === 'avenir' ? 'on' : ''}" data-act="cal-mode" data-mode="avenir">À venir</button><button class="${c.mode === 'resultats' ? 'on' : ''}" data-act="cal-mode" data-mode="resultats">Résultats</button></div>
+      <div class="filtres"><select data-change="cal-filtre" aria-label="Équipe">
+        ${aDesCats ? opt('mes', 'Mes équipes', c.filtre) : ''}${opt('tout', 'Tout le club', c.filtre)}
+        ${equipesListe().map((e) => opt(e, e, c.filtre)).join('')}</select>
+        ${coachCats().length ? '<a class="btn sec" href="#/nouveau">Ajouter</a>' : ''}</div>`;
+    if (!liste.length) return { titre: 'Calendrier', html: `${h}<div class="vide">${c.mode === 'avenir' ? 'Rien de prévu.' : 'Pas encore de résultat.'}</div>` };
+    let jour = '';
+    let ouvert = false;
+    for (const m of liste) {
+      if (m.jour !== jour) {
+        if (ouvert) h += '</section>';
+        jour = m.jour;
+        h += `<div class="jour-titre">${esc(jourLong(m.jour))}</div><section class="carte liste-matchs">`;
+        ouvert = true;
+      }
+      h += ligneMatch(m, false);
+    }
+    if (ouvert) h += '</section>';
+    return { titre: 'Calendrier', html: h };
+  }
+
+  function ligneMatch(m, avecDate) {
+    const manque = m.jour >= today() ? manqueBenevoles(m) : 0;
+    const cs = S.conv.filter((c) => c.match_id === m.id);
+    const oui = cs.filter((c) => c.reponse === 'present').length;
+    return `<a class="ligne-match" href="#/match/${m.id}">
+      <div class="lm-heure">${m.heure ? hm(m.heure) : '–'}${avecDate ? `<small>${esc(jourCourt(m.jour))}</small>` : ''}</div>
+      <div class="lm-corps"><div class="lm-haut"><span>${esc(titreCourt(m))}</span>${badgeLieu(m)}</div>
+        <div class="lm-adv">${esc(adversaireTexte(m))}</div>
+        ${m.competition ? `<div class="lm-comp">${esc(m.competition)}</div>` : ''}</div>
+      <div class="lm-droite">${scoreHtml(m)}${manque ? `<span class="besoin">${pluriel(manque, 'bénévole')}</span>` : ''}${cs.length && m.jour >= today() ? `<span class="conv-mini">${oui}/${cs.length} prés.</span>` : ''}</div></a>`;
+  }
+
+  /* ---------- Fiche match ---------- */
+  function vueMatch(r) {
+    const m = parId(S.matchs, r.a);
+    if (!m) return { titre: 'Match', html: '<div class="vide">Ce match n\'existe plus.</div>' };
+    const gere = isCoach(m.categorie);
+    let h = '<section class="carte entete-match">';
+    h += `<div class="em-type">${esc(m.type === 'Match' ? m.equipe : titreCourt(m))} ${badgeLieu(m)}</div>`;
+    if (m.type === 'Match') {
+      const nous = '<span class="club nous">SCSP</span>';
+      const eux = `<span class="club">${esc(m.adversaire)}</span>`;
+      const milieu = scoreHtml(m) || '<span class="vs">VS</span>';
+      h += `<div class="em-affiche">${m.domicile ? nous + milieu + eux : eux + milieu + nous}</div>`;
+    } else {
+      h += `<div class="em-affiche petit">${esc(m.type === 'Événement' ? m.equipe : adversaireTexte(m))}</div>`;
+    }
+    h += `<div class="em-date">${esc(jourLong(m.jour))}${m.heure ? ` · ${hm(m.heure)}` : ''}</div>`;
+    if (m.rdv) h += `<div class="em-rdv">Rendez-vous à ${hm(m.rdv)}</div>`;
+    if (m.competition) h += `<div class="em-comp">${esc(m.competition)}</div>`;
+    if (m.note) h += `<div class="em-note">${linkify(esc(m.note))}</div>`;
+    h += '</section>';
+
+    if (m.lieu || lienFFF(m)) {
+      h += `<section class="carte"><h3>Lieu</h3>${m.lieu ? `<p>${esc(m.lieu)}</p>` : '<p class="discret">Adresse non indiquée.</p>'}
+        <div class="boutons">${m.lieu ? `<a class="btn sec" href="https://www.google.com/maps/dir/?api=1&amp;destination=${enc(m.lieu)}" target="_blank" rel="noopener">Itinéraire</a>` : ''}${lienFFF(m)}</div></section>`;
+    }
+    if (m.type === 'Match' && m.jour >= today()) {
+      const txt = m.arbitre_designe ? 'Arbitre central désigné par le district.'
+        : m.domicile ? "Pas d'arbitre désigné pour l'instant : un bénévole du club peut arbitrer."
+          : "Pas d'arbitre désigné pour l'instant.";
+      h += `<section class="carte"><h3>Arbitrage</h3><p>${txt}</p></section>`;
+    }
+    h += sectionBenevoles(m);
+    h += sectionConvocation(m);
+    if (gere) {
+      h += `<section class="carte"><h3>Gestion</h3><div class="boutons">
+        <a class="btn sec" href="#/modifier/${m.id}">Modifier${m.jour < today() ? ' / score' : ''}</a>
+        ${m.categorie && m.jour >= today() ? `<a class="btn sec" href="#/convoquer/${m.id}">Convoquer</a>` : ''}
+        ${isDir() ? `<button class="btn danger" data-act="suppr-match" data-id="${m.id}">Supprimer</button>` : ''}</div></section>`;
+    }
+    return { titre: titreCourt(m), html: h };
+  }
+
+  function sectionBenevoles(m) {
+    const postes = m.postes_requis || [];
+    const inscrits = S.benev.filter((b) => b.match_id === m.id);
+    const hors = inscrits.filter((b) => !postes.includes(b.poste));
+    if (!postes.length && !hors.length) return '';
+    const passe = m.jour < today();
+    if (passe && !inscrits.length) return '';
+    let h = `<section class="carte"><h3>${passe ? 'Merci aux bénévoles' : 'Bénévoles'}</h3>`;
+    for (const p of postes) {
+      const liste = inscrits.filter((b) => b.poste === p);
+      if (passe && !liste.length) continue;
+      const reste = placesPoste(p) - liste.length;
+      const moi = liste.some((b) => b.user_id === S.me.id);
+      h += `<div class="poste"><div class="p-tete"><b>${esc(p)}</b>${passe ? '' : `<span class="${reste > 0 ? 'manque' : 'ok'}">${reste > 0 ? `${pluriel(reste, 'place')} libre${reste > 1 ? 's' : ''}` : 'Complet'}</span>`}</div>`;
+      if (liste.length) {
+        h += `<ul class="noms">${liste.map((b) => `<li>${esc(nomDe(b.user_id))}${!passe && (b.user_id === S.me.id || isDir()) ? ` <button class="lien" data-act="desinscrire" data-id="${b.id}">retirer</button>` : ''}</li>`).join('')}</ul>`;
+      }
+      if (!passe && reste > 0 && !moi) h += `<button class="btn petit" data-act="inscrire" data-match="${m.id}" data-poste="${esc(p)}">Je m'inscris</button>`;
+      if (!passe && reste > 0 && isDir()) {
+        const dispo = comptesValides().filter((c) => !liste.some((b) => b.user_id === c.id));
+        h += `<div class="ajout"><select aria-label="Personne à inscrire"><option value="">Inscrire quelqu'un…</option>${dispo.map((c) => opt(c.id, nomComplet(c), '')).join('')}</select>
+          <button class="btn sec petit" data-act="inscrire-autre" data-match="${m.id}" data-poste="${esc(p)}">Inscrire</button></div>`;
+      }
+      h += '</div>';
+    }
+    if (hors.length) {
+      h += `<div class="poste hors-besoin"><p>Inscriptions qui ne sont plus nécessaires :</p><ul class="noms">${hors.map((b) => `<li>${esc(b.poste)} : ${esc(nomDe(b.user_id))}${b.user_id === S.me.id || isDir() ? ` <button class="lien" data-act="desinscrire" data-id="${b.id}">retirer</button>` : ''}</li>`).join('')}</ul></div>`;
+    }
+    return `${h}</section>`;
+  }
+
+  function sectionConvocation(m) {
+    if (!m.categorie) return '';
+    const convs = S.conv.filter((c) => c.match_id === m.id);
+    const coach = isCoach(m.categorie);
+    const miens = new Set(mesJoueurs().map((j) => j.id));
+    const visible = coach || myCats().includes(m.categorie) || convs.some((c) => miens.has(c.joueur_id));
+    if (!visible) return '';
+    const passe = m.jour < today();
+    if (!convs.length) {
+      if (passe) return '';
+      return `<section class="carte"><h3>Convocation</h3><p class="discret">Pas encore de convocation.</p>${coach ? `<a class="btn" href="#/convoquer/${m.id}">Convoquer des joueurs</a>` : ''}</section>`;
+    }
+    const rows = convs.map((c) => ({ c, j: parId(S.joueurs, c.joueur_id) })).filter((x) => x.j).sort((a, b) => byNomP(a.j, b.j));
+    const n = { present: 0, absent: 0, attente: 0 };
+    rows.forEach((x) => { n[x.c.reponse || 'attente'] += 1; });
+    let h = `<section class="carte"><h3>Convocation <span class="compte">${pluriel(rows.length, 'joueur')}</span></h3>
+      <div class="resume"><span class="ok">${pluriel(n.present, 'présent')}</span><span class="non">${pluriel(n.absent, 'absent')}</span><span class="att">${n.attente} sans réponse</span></div><ul class="conv">`;
+    for (const { c, j } of rows) {
+      const peut = !passe && (coach || miens.has(j.id));
+      h += `<li class="${c.reponse || 'attente'}"><span class="nom">${esc(nomJoueur(j))}</span>${peut ? boutonsReponse(c) : `<span class="etat">${etatReponse(c.reponse)}</span>`}</li>`;
+    }
+    h += '</ul>';
+    if (coach && !passe) {
+      h += `<div class="boutons"><a class="btn sec" href="#/convoquer/${m.id}">Modifier la convocation</a><button class="btn sec" data-act="copier-conv" data-id="${m.id}">Copier le texte</button></div>`;
+    }
+    return `${h}</section>`;
+  }
+
+  /* ---------- Convoquer ---------- */
+  function vueConvoquer(r) {
+    const m = parId(S.matchs, r.a);
+    if (!m || !m.categorie || !isCoach(m.categorie)) return { titre: 'Convocation', html: '<div class="vide">Réservé aux coachs de la catégorie.</div>' };
+    const joueurs = S.joueurs.filter((j) => j.categorie === m.categorie).sort(byNumNom);
+    const deja = new Set(S.conv.filter((c) => c.match_id === m.id).map((c) => c.joueur_id));
+    const h = `<section class="carte"><h3>${esc(titreCourt(m))} · ${esc(jourCourt(m.jour))}${m.heure ? ` ${hm(m.heure)}` : ''}</h3><p class="discret">${esc(adversaireTexte(m))}</p></section>
+      <form class="carte" data-form="convoquer" data-id="${m.id}">
+        ${joueurs.length ? '<div class="tout"><button type="button" class="lien" data-act="cocher" data-val="1">Tout cocher</button> · <button type="button" class="lien" data-act="cocher" data-val="">Tout décocher</button></div>'
+    : `<p class="vide">Aucun joueur en ${esc(catNom(m.categorie))}. Ajoutez-les d'abord dans l'onglet Équipes.</p>`}
+        <ul class="cases">${joueurs.map((j) => `<li><label><input type="checkbox" name="j" value="${j.id}"${deja.has(j.id) ? ' checked' : ''}> <span>${j.numero != null ? `${j.numero}. ` : ''}${esc(nomJoueur(j))}${j.poste ? ` <span class="discret">${esc(j.poste)}</span>` : ''}</span></label></li>`).join('')}</ul>
+        <label class="champ"><span>Heure de rendez-vous</span><input type="time" name="rdv" value="${hhmm(m.rdv)}"></label>
+        <label class="champ"><span>Infos pour les joueurs (facultatif)</span><textarea name="note" rows="2" maxlength="1000" placeholder="ex. Prévoir les chaussures stabilisées">${esc(m.note)}</textarea></label>
+        <label class="coche"><input type="checkbox" name="annoncer"${deja.size ? '' : ' checked'}> <span>Annoncer la convocation dans la discussion ${esc(catNom(m.categorie))}</span></label>
+        <button class="btn plein">Enregistrer la convocation</button>
+      </form>`;
+    return { titre: 'Convocation', html: h };
+  }
+
+  /* ---------- Formulaire match ---------- */
+  function vueFormMatch(r) {
+    const m = r.nom === 'modifier' ? parId(S.matchs, r.a) : null;
+    if (r.nom === 'modifier' && !m) return { titre: 'Modifier', html: '<div class="vide">Ce match n\'existe plus.</div>' };
+    const cats = coachCats();
+    if ((m && !isCoach(m.categorie)) || (!m && !cats.length)) return { titre: 'Match', html: '<div class="vide">Réservé aux coachs et aux dirigeants.</div>' };
+    const v = m || {
+      type: 'Match', categorie: cats[0], equipe: '', adversaire: '', domicile: true, competition: '', jour: today(),
+      heure: '', rdv: '', lieu: '', arbitre_designe: false, buts_pour: null, buts_contre: null, note: '',
+    };
+    const h = `<form class="carte" data-form="match" data-id="${m ? m.id : ''}">
+      ${m && m.fff && m.fff.startsWith('/competition/') ? '<p class="discret">Match importé de la FFF : une prochaine mise à jour du calendrier peut changer la date, l\'heure, le lieu ou le score.</p>' : ''}
+      <div class="deux"><label class="champ"><span>Type</span><select name="type">${['Match', 'Plateau', 'Tournoi', 'Événement'].map((x) => opt(x, x, v.type)).join('')}</select></label>
+      <label class="champ"><span>Catégorie</span><select name="categorie">${isDir() ? opt('', 'Tout le club', v.categorie || '') : ''}${S.cats.filter((c) => cats.includes(c.id) || c.id === v.categorie).map((c) => opt(c.id, c.nom, v.categorie)).join('')}</select></label></div>
+      <label class="champ"><span>Équipe (ou titre d'un événement)</span><input name="equipe" required maxlength="80" value="${esc(v.equipe)}" list="liste-equipes" placeholder="ex. Seniors 1, U13 2, Loto du club"></label>
+      <datalist id="liste-equipes">${equipesListe().map((e) => `<option value="${esc(e)}">`).join('')}</datalist>
+      <label class="champ"><span>Adversaire (ou club qui reçoit)</span><input name="adversaire" maxlength="80" value="${esc(v.adversaire)}"></label>
+      <div class="champ"><span>Terrain</span><div class="radios"><label><input type="radio" name="domicile" value="1"${v.domicile ? ' checked' : ''}> Domicile</label><label><input type="radio" name="domicile" value="0"${v.domicile ? '' : ' checked'}> Extérieur</label></div></div>
+      <label class="champ"><span>Compétition</span><input name="competition" maxlength="150" value="${esc(v.competition)}"></label>
+      <div class="deux"><label class="champ"><span>Date</span><input type="date" name="jour" required value="${esc(v.jour)}"></label>
+      <label class="champ"><span>Heure</span><input type="time" name="heure" value="${hhmm(v.heure)}"></label></div>
+      <label class="champ"><span>Rendez-vous</span><input type="time" name="rdv" value="${hhmm(v.rdv)}"></label>
+      <label class="champ"><span>Lieu (adresse)</span><input name="lieu" maxlength="200" value="${esc(v.lieu)}" placeholder="À domicile : Stade de la Moutte"></label>
+      <label class="coche"><input type="checkbox" name="arbitre_designe"${v.arbitre_designe ? ' checked' : ''}> <span>Arbitre central désigné par le district</span></label>
+      <div class="deux"><label class="champ"><span>Buts SCSP</span><input type="number" min="0" max="99" inputmode="numeric" name="buts_pour" value="${v.buts_pour == null ? '' : v.buts_pour}"></label>
+      <label class="champ"><span>Buts adversaire</span><input type="number" min="0" max="99" inputmode="numeric" name="buts_contre" value="${v.buts_contre == null ? '' : v.buts_contre}"></label></div>
+      <label class="champ"><span>Infos (facultatif)</span><textarea name="note" rows="3" maxlength="1000">${esc(v.note)}</textarea></label>
+      <button class="btn plein">Enregistrer</button></form>`;
+    return { titre: m ? 'Modifier le match' : 'Nouveau rendez-vous', html: h };
+  }
+
+  /* ---------- Équipes ---------- */
+  function vueEquipes(r) {
+    const cats = myCats();
+    if (!cats.length) return { titre: 'Équipes', html: '<div class="vide">Vous n\'êtes rattaché à aucune catégorie pour l\'instant. Un dirigeant doit vous ajouter.</div>' };
+    const cat = r.a && cats.includes(r.a) ? r.a : S.eqCat && cats.includes(S.eqCat) ? S.eqCat : cats[0];
+    S.eqCat = cat;
+    const coach = isCoach(cat);
+    const joueurs = S.joueurs.filter((j) => j.categorie === cat).sort(byNumNom);
+    const membres = S.adh.filter((a) => a.categorie === cat);
+    const coachs = membres.filter((a) => a.fonction === 'coach').map((a) => nomDe(a.user_id));
+    let h = `<div class="puces">${cats.map((c) => `<a class="puce${c === cat ? ' on' : ''}" href="#/equipes/${enc(c)}">${esc(catNom(c))}</a>`).join('')}</div>`;
+    h += `<section class="carte"><h3>Encadrement</h3>${coachs.length ? `<p>${coachs.map(esc).join(', ')}</p>` : '<p class="discret">Aucun coach indiqué.</p>'}</section>`;
+    h += `<section class="carte"><h3>Joueurs <span class="compte">${joueurs.length}</span></h3>`;
+    if (coach) h += `<a class="btn sec petit" href="#/joueur/nouveau/${enc(cat)}">Ajouter un joueur</a>`;
+    h += `<ul class="liste">${joueurs.map((j) => {
+      const parents = S.resp.filter((x) => x.joueur_id === j.id).map((x) => nomDe(x.user_id));
+      const inner = `<span class="num">${j.numero == null ? '' : j.numero}</span><span class="nom">${esc(nomJoueur(j))}${j.poste ? ` <span class="discret">${esc(j.poste)}</span>` : ''}${parents.length ? `<small>Parents : ${esc(parents.join(', '))}</small>` : ''}</span>${j.compte ? '<span class="tag">appli</span>' : ''}`;
+      return coach ? `<li><a href="#/joueur/${j.id}">${inner}</a></li>` : `<li><div class="ligne">${inner}</div></li>`;
+    }).join('') || '<li><div class="ligne discret">Aucun joueur enregistré.</div></li>'}</ul></section>`;
+    if (coach) {
+      const groupes = [['parent', 'Parents'], ['joueur', 'Joueurs avec un compte'], ['coach', 'Coachs']];
+      h += `<section class="carte"><h3>Membres de l'appli en ${esc(catNom(cat))}</h3><p class="discret">Ils voient la discussion et les convocations de la catégorie.</p>`;
+      for (const [f, label] of groupes) {
+        const liste = membres.filter((a) => a.fonction === f).map((a) => ({ a, p: S.profils.get(a.user_id) })).sort((x, y) => byNomP(x.p || {}, y.p || {}));
+        if (!liste.length) continue;
+        h += `<p><b>${label}</b></p><ul class="liste">${liste.map(({ a }) => `<li><div class="ligne"><span class="nom">${esc(nomDe(a.user_id))}</span>${f !== 'coach' || isDir() ? `<button class="lien" data-act="retirer-membre" data-user="${a.user_id}" data-cat="${esc(cat)}" data-fonction="${f}">retirer</button>` : ''}</div></li>`).join('')}</ul>`;
+      }
+      const dispo = comptesValides();
+      h += `<div class="ajout"><select aria-label="Compte à ajouter" class="ajout-compte"><option value="">Ajouter un membre…</option>${dispo.map((p) => opt(p.id, nomComplet(p), '')).join('')}</select>
+        <select aria-label="En tant que" class="ajout-fonction">${opt('parent', 'Parent', '')}${opt('joueur', 'Joueur', '')}${isDir() ? opt('coach', 'Coach', '') : ''}</select></div>
+        <div class="boutons"><button class="btn sec" data-act="ajouter-membre" data-cat="${esc(cat)}">Ajouter</button></div></section>`;
+    }
+    return { titre: 'Équipes', html: h };
+  }
+
+  function vueJoueur(r) {
+    const nouveau = r.a === 'nouveau';
+    const j = nouveau ? { id: '', categorie: r.b, prenom: '', nom: '', numero: null, poste: '', compte: null } : parId(S.joueurs, r.a);
+    if (!j) return { titre: 'Joueur', html: '<div class="vide">Ce joueur n\'existe plus.</div>' };
+    if (!isCoach(j.categorie)) return { titre: 'Joueur', html: '<div class="vide">Réservé aux coachs de la catégorie.</div>' };
+    const cats = coachCats();
+    const comptes = comptesValides();
+    let h = `<form class="carte" data-form="joueur" data-id="${j.id}">
+      <div class="deux"><label class="champ"><span>Prénom</span><input name="prenom" required maxlength="60" value="${esc(j.prenom)}"></label>
+      <label class="champ"><span>Nom</span><input name="nom" maxlength="60" value="${esc(j.nom)}"></label></div>
+      <div class="deux"><label class="champ"><span>Numéro</span><input type="number" name="numero" min="0" max="99" inputmode="numeric" value="${j.numero == null ? '' : j.numero}"></label>
+      <label class="champ"><span>Poste</span><input name="poste" maxlength="40" list="liste-postes" value="${esc(j.poste)}"></label></div>
+      <datalist id="liste-postes"><option value="Gardien"><option value="Défenseur"><option value="Milieu"><option value="Attaquant"></datalist>
+      <label class="champ"><span>Catégorie</span><select name="categorie">${S.cats.filter((c) => cats.includes(c.id)).map((c) => opt(c.id, c.nom, j.categorie)).join('')}</select></label>
+      <label class="champ"><span>Compte du joueur dans l'appli (s'il en a un)</span><select name="compte"><option value="">Aucun</option>${comptes.map((p) => opt(p.id, nomComplet(p), j.compte || '')).join('')}</select></label>
+      <button class="btn plein">Enregistrer</button></form>`;
+    if (!nouveau) {
+      const parents = S.resp.filter((x) => x.joueur_id === j.id);
+      h += `<section class="carte"><h3>Parents</h3><ul class="liste">${parents.map((x) => `<li><div class="ligne"><span class="nom">${esc(nomDe(x.user_id))}</span><button class="lien" data-act="delier" data-joueur="${j.id}" data-user="${x.user_id}">retirer</button></div></li>`).join('') || '<li><div class="ligne discret">Aucun parent lié.</div></li>'}</ul>
+        <div class="ajout"><select aria-label="Compte du parent"><option value="">Choisir un compte…</option>${comptes.filter((p) => !parents.some((x) => x.user_id === p.id)).map((p) => opt(p.id, nomComplet(p), '')).join('')}</select>
+        <button class="btn sec" data-act="lier-parent" data-joueur="${j.id}">Lier</button></div>
+        <p class="discret">Le parent pourra répondre aux convocations et verra la discussion ${esc(catNom(j.categorie))}.</p></section>
+        <section class="carte"><button class="btn danger" data-act="suppr-joueur" data-id="${j.id}">Retirer ce joueur</button></section>`;
+    }
+    return { titre: nouveau ? 'Nouveau joueur' : nomJoueur(j), html: h };
+  }
+
+  /* ---------- Bureau ---------- */
+  async function chargerComptes(silencieux) {
+    try {
+      S.comptes = await q(sb.rpc('liste_comptes'));
+      if (!silencieux) planifierRendu();
+    } catch (e) {
+      toast(errMsg(e), 'err');
+    }
+  }
+
+  function vueBureau() {
+    if (!isDir()) return { titre: 'Bureau', html: '<div class="vide">Réservé aux dirigeants.</div>' };
+    if (!S.comptes) { chargerComptes(false); return { titre: 'Bureau', html: '<div class="vide">Chargement…</div>' }; }
+    const attente = S.comptes.filter((c) => c.statut === 'en_attente');
+    let h = '';
+    if (attente.length) {
+      h += `<h3 class="titre-section">Comptes à valider (${attente.length})</h3>`;
+      h += attente.map((c) => `<section class="carte attente-carte"><b>${esc(nomComplet(c))}</b><p class="discret">${esc(c.email)} · ${esc(fDate.format(new Date(c.cree_le)))}</p>
+        ${c.demande ? `<blockquote>${esc(c.demande)}</blockquote>` : ''}
+        <div class="boutons"><button class="btn" data-act="valider" data-id="${c.id}">Valider</button><button class="btn danger" data-act="refuser" data-id="${c.id}">Refuser</button></div></section>`).join('');
+    }
+    h += `<h3 class="titre-section">Le club</h3><section class="carte"><div class="boutons">
+        <a class="btn sec" href="#/nouveau">Ajouter un match ou un événement</a>
+        <a class="btn sec" href="#/import">Mettre à jour le calendrier FFF</a>
+        <button class="btn sec" data-act="actualiser">Actualiser</button></div></section>`;
+    h += `<h3 class="titre-section">Membres (${S.comptes.length - attente.length})</h3>
+      <section class="carte"><input type="search" placeholder="Rechercher un nom ou un email" data-input="bureau-filtre" value="${esc(S.bureauFiltre)}" aria-label="Rechercher">
+      <ul class="liste" id="liste-comptes">${listeComptesHtml()}</ul></section>`;
+    return { titre: 'Bureau', html: h };
+  }
+
+  function listeComptesHtml() {
+    const f = S.bureauFiltre.trim().toLowerCase();
+    const liste = (S.comptes || []).filter((c) => c.statut !== 'en_attente' && (!f || `${c.prenom} ${c.nom} ${c.email}`.toLowerCase().includes(f)));
+    return liste.map((c) => {
+      const role = c.role === 'admin' ? 'Admin' : c.role === 'dirigeant' ? 'Dirigeant' : '';
+      const infos = rolesTexte(c.id).replace(/^(Administrateur|Dirigeant)( · )?/, '');
+      return `<li><a href="#/compte/${c.id}"><span class="nom">${esc(nomComplet(c))}${c.statut === 'refuse' ? ' <span class="badge gris">refusé</span>' : ''}<small>${esc(infos || c.email)}</small></span>${role ? `<span class="tag">${role}</span>` : ''}</a></li>`;
+    }).join('') || '<li><div class="ligne discret">Aucun membre trouvé.</div></li>';
+  }
+
+  function vueCompte(r) {
+    if (!isDir()) return { titre: 'Membre', html: '<div class="vide">Réservé aux dirigeants.</div>' };
+    if (!S.comptes) { chargerComptes(false); return { titre: 'Membre', html: '<div class="vide">Chargement…</div>' }; }
+    const c = S.comptes.find((x) => x.id === r.a);
+    if (!c) return { titre: 'Membre', html: '<div class="vide">Compte introuvable.</div>' };
+    const adh = adhDe(c.id);
+    const a = (cat, f) => adh.some((x) => x.categorie === cat && x.fonction === f);
+    const moi = c.id === S.me.id;
+    const gereStatut = !moi && (isAdmin() || c.role === 'membre');
+    const gereRole = !moi && isAdmin();
+    let h = `<section class="carte"><h3>${esc(nomComplet(c))}</h3><p>${esc(c.email)}</p>
+      ${c.demande ? `<blockquote>${esc(c.demande)}</blockquote>` : ''}<p class="discret">Inscrit le ${esc(fDate.format(new Date(c.cree_le)))}</p></section>
+      <form class="carte" data-form="compte" data-id="${c.id}">
+      <div class="deux"><label class="champ"><span>Statut</span><select name="statut"${gereStatut ? '' : ' disabled'}>${opt('valide', 'Validé', c.statut)}${opt('en_attente', 'En attente', c.statut)}${opt('refuse', 'Refusé', c.statut)}</select></label>
+      <label class="champ"><span>Rôle</span><select name="role"${gereRole ? '' : ' disabled'}>${opt('membre', 'Membre', c.role)}${opt('dirigeant', 'Dirigeant', c.role)}${opt('admin', 'Administrateur', c.role)}</select></label></div>
+      ${isAdmin() ? '' : '<p class="discret">Seul un administrateur peut nommer des dirigeants.</p>'}
+      <div class="champ"><span>Catégories</span><table class="grille"><thead><tr><th></th><th>Joueur</th><th>Parent</th><th>Coach</th></tr></thead><tbody>
+      ${S.cats.map((cat) => `<tr><th>${esc(cat.nom)}</th>${['joueur', 'parent', 'coach'].map((f) => `<td><input type="checkbox" name="adh" value="${esc(`${cat.id}|${f}`)}"${a(cat.id, f) ? ' checked' : ''} aria-label="${esc(`${f} ${cat.nom}`)}"></td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>
+      <p class="discret">Joueur : une fiche joueur est créée s'il n'en a pas. Parent : liez ensuite son enfant ci-dessous.</p>
+      <button class="btn plein">Enregistrer</button></form>`;
+    const catsParent = adh.filter((x) => x.fonction === 'parent').map((x) => x.categorie);
+    if (catsParent.length) {
+      const liens = S.resp.filter((x) => x.user_id === c.id);
+      const dispo = S.joueurs.filter((j) => catsParent.includes(j.categorie) && !liens.some((x) => x.joueur_id === j.id)).sort(byNomP);
+      h += `<section class="carte"><h3>Ses enfants</h3><ul class="liste">${liens.map((x) => { const j = parId(S.joueurs, x.joueur_id); return j ? `<li><div class="ligne"><span class="nom">${esc(nomJoueur(j))} <span class="discret">${esc(catNom(j.categorie))}</span></span><button class="lien" data-act="delier" data-joueur="${j.id}" data-user="${c.id}">retirer</button></div></li>` : ''; }).join('') || '<li><div class="ligne discret">Aucun enfant lié.</div></li>'}</ul>
+        <div class="ajout"><select aria-label="Enfant"><option value="">Choisir un joueur…</option>${dispo.map((j) => opt(j.id, `${nomJoueur(j)} (${catNom(j.categorie)})`, '')).join('')}</select>
+        <button class="btn sec" data-act="lier-enfant" data-user="${c.id}">Lier</button></div>
+        ${dispo.length ? '' : '<p class="discret">L\'enfant n\'est pas dans la liste ? Le coach doit d\'abord l\'ajouter dans Équipes.</p>'}</section>`;
+    }
+    return { titre: nomComplet(c), html: h };
+  }
+
+  /* ---------- Import du calendrier FFF ---------- */
+  function vueImport() {
+    if (!isDir()) return { titre: 'Calendrier FFF', html: '<div class="vide">Réservé aux dirigeants.</div>' };
+    return {
+      titre: 'Calendrier FFF',
+      html: `<section class="carte"><h3>Mettre à jour le calendrier</h3>
+        <p>Choisissez le fichier CSV du calendrier FFF, avec les colonnes :</p>
+        <p class="cols">date;heure;equipe;type;terrain;adversaire;competition;lieu;arbitre_designe;buts_scsp;buts_adv;fff</p>
+        <p class="discret">Les nouveaux matchs sont ajoutés. Les matchs connus sont mis à jour sans effacer ce que le club a saisi (rendez-vous, infos, adresse ou score déjà entrés).</p>
+        <input type="file" accept=".csv,text/csv,text/plain" data-change="import-fichier" aria-label="Fichier CSV">
+        <div id="import-apercu" class="apercu-import"></div></section>`,
+    };
+  }
+
+  function lireCSV(texte) {
+    const rows = [];
+    let row = [];
+    let cur = '';
+    let guill = false;
+    const s = texte.replace(/^\uFEFF/, '');
+    for (let i = 0; i < s.length; i += 1) {
+      const ch = s[i];
+      if (guill) {
+        if (ch === '"') { if (s[i + 1] === '"') { cur += '"'; i += 1; } else guill = false; } else cur += ch;
+      } else if (ch === '"') guill = true;
+      else if (ch === ';') { row.push(cur); cur = ''; }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && s[i + 1] === '\n') i += 1;
+        row.push(cur); rows.push(row); row = []; cur = '';
+      } else cur += ch;
+    }
+    if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+    return rows.filter((r) => r.some((c) => c.trim() !== ''));
+  }
+
+  function categorieDeEquipe(e) {
+    let c = null;
+    if (/^seniors\s*f/i.test(e)) c = 'Seniors F';
+    else if (/^seniors/i.test(e)) c = 'Seniors';
+    else { const m = e.match(/^(U\d+F?)/i); if (m) c = m[1].toUpperCase(); }
+    return S.cats.some((x) => x.id === c) ? c : null;
+  }
+
+  function preparerImport(texte) {
+    const rows = lireCSV(texte);
+    if (!rows.length) throw new Error('Fichier vide.');
+    const tete = rows[0].map((x) => x.trim().toLowerCase());
+    const col = (n) => tete.indexOf(n);
+    for (const n of ['date', 'heure', 'equipe', 'type', 'terrain', 'adversaire']) if (col(n) < 0) throw new Error(`Colonne « ${n} » absente : ce n'est pas le bon fichier.`);
+    const plan = { nouveaux: [], maj: [], inchanges: 0, erreurs: [] };
+    rows.slice(1).forEach((r, i) => {
+      const v = (n) => (col(n) >= 0 ? String(r[col(n)] || '').trim() : '');
+      const jour = v('date');
+      const equipe = v('equipe');
+      const type = ['Match', 'Plateau', 'Tournoi', 'Événement'].includes(v('type')) ? v('type') : 'Match';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(jour) || !equipe) { plan.erreurs.push(`Ligne ${i + 2} ignorée`); return; }
+      const fff = v('fff') || `${type === 'Match' ? 'match' : 'plateau'}:${jour}:${equipe}`;
+      const domicile = /^dom/i.test(v('terrain'));
+      const complet = {
+        fff, type, categorie: categorieDeEquipe(equipe), equipe, adversaire: v('adversaire'), domicile,
+        competition: v('competition'), jour, heure: /^\d{1,2}:\d{2}/.test(v('heure')) ? v('heure') : null, lieu: v('lieu'),
+        arbitre_designe: /^oui$/i.test(v('arbitre_designe')),
+      };
+      const bp = v('buts_scsp');
+      const bc = v('buts_adv');
+      if (/^\d+$/.test(bp) && /^\d+$/.test(bc)) { complet.buts_pour = Number(bp); complet.buts_contre = Number(bc); }
+      const existant = S.matchs.find((m) => m.fff === fff);
+      if (!existant) { plan.nouveaux.push(complet); return; }
+      const patch = {};
+      const champ = (k, val) => { if (val !== '' && val != null && String(val) !== String(existant[k] == null ? '' : existant[k])) patch[k] = val; };
+      champ('type', complet.type); champ('equipe', equipe); champ('adversaire', complet.adversaire); champ('competition', complet.competition);
+      champ('jour', jour); champ('lieu', complet.lieu);
+      if (complet.categorie) champ('categorie', complet.categorie);
+      if (complet.heure && hhmm(complet.heure) !== hhmm(existant.heure)) patch.heure = complet.heure;
+      if (domicile !== existant.domicile) patch.domicile = domicile;
+      if (/^(oui|non)$/i.test(v('arbitre_designe')) && complet.arbitre_designe !== existant.arbitre_designe) patch.arbitre_designe = complet.arbitre_designe;
+      if ('buts_pour' in complet) { champ('buts_pour', complet.buts_pour); champ('buts_contre', complet.buts_contre); }
+      if (Object.keys(patch).length) plan.maj.push({ id: existant.id, nom: `${titreCourt(existant)} ${jourCourt(existant.jour)}`, patch });
+      else plan.inchanges += 1;
+    });
+    return plan;
+  }
+
+  function apercuImport() {
+    const p = S.importPlan;
+    const box = document.getElementById('import-apercu');
+    if (!box || !p) return;
+    const libelles = { jour: 'date', heure: 'heure', lieu: 'lieu', buts_pour: 'score', buts_contre: 'score', arbitre_designe: 'arbitre', adversaire: 'adversaire', competition: 'compétition', domicile: 'terrain', type: 'type', categorie: 'catégorie', equipe: 'équipe' };
+    box.innerHTML = `<p><b>${pluriel(p.nouveaux.length, 'nouveau rendez-vous')}</b>, <b>${pluriel(p.maj.length, 'mise')} à jour</b>, ${p.inchanges} inchangé${p.inchanges > 1 ? 's' : ''}.</p>
+      ${p.maj.length ? `<ul>${p.maj.slice(0, 30).map((x) => `<li>${esc(x.nom)} : ${esc([...new Set(Object.keys(x.patch).map((k) => libelles[k] || k))].join(', '))}</li>`).join('')}</ul>` : ''}
+      ${p.erreurs.length ? `<p class="discret">${esc(p.erreurs.join(' · '))}</p>` : ''}
+      ${p.nouveaux.length || p.maj.length ? '<button class="btn plein" data-act="import-go">Importer</button>' : '<p class="discret">Rien à changer : le calendrier est déjà à jour.</p>'}`;
+  }
+
+  /* ---------- Profil ---------- */
+  function vueProfil() {
+    const u = S.session.user;
+    let h = `<section class="carte"><h3>${esc(nomComplet(S.me))}</h3><p>${esc(u.email)}</p><p class="discret">${esc(rolesTexte(S.me.id) || "Pas encore rattaché à une catégorie.")}</p></section>
+      <form class="carte" data-form="profil"><h3>Mon nom</h3><div class="deux"><label class="champ"><span>Prénom</span><input name="prenom" required maxlength="60" value="${esc(S.me.prenom)}"></label>
+      <label class="champ"><span>Nom</span><input name="nom" required maxlength="60" value="${esc(S.me.nom)}"></label></div><button class="btn sec">Enregistrer</button></form>`;
+    const autonome = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    if (!autonome) {
+      h += `<section class="carte"><h3>Installer l'appli</h3>
+        <p><b>iPhone</b> : dans Safari, touchez Partager puis « Sur l'écran d'accueil ».</p>
+        <p><b>Android</b> : dans Chrome, menu ⋮ puis « Installer l'application ».</p>
+        ${S.installPrompt ? '<button class="btn" data-act="installer">Installer maintenant</button>' : ''}</section>`;
+    }
+    h += `<form class="carte" data-form="mdp"><h3>Changer de mot de passe</h3>
+      <label class="champ"><span>Nouveau mot de passe (8 caractères minimum)</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
+      <button class="btn sec">Changer</button></form>
+      <section class="carte"><h3>Mes données</h3>
+      <p class="discret">Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Les discussions d'une catégorie ne sont lues que par ses membres et les dirigeants. Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.</p>
+      <div class="boutons"><button class="btn sec" data-act="deconnexion">Se déconnecter</button><button class="btn danger" data-act="suppr-compte">Supprimer mon compte</button></div></section>
+      <p class="version">Appli SCSP v${VERSION} · Ensemble, tout devient possible</p>`;
+    return { titre: 'Mon profil', html: h };
+  }
+
+  /* ================= Actions ================= */
+  async function lier(joueurId, userId) {
+    const j = parId(S.joueurs, joueurId);
+    await q(sb.from('responsables').upsert({ joueur_id: joueurId, user_id: userId }, { onConflict: 'joueur_id,user_id', ignoreDuplicates: true }));
+    if (j) await q(sb.from('adhesions').upsert({ user_id: userId, categorie: j.categorie, fonction: 'parent' }, { onConflict: 'user_id,categorie,fonction', ignoreDuplicates: true }));
+    await reload('resp', 'adh');
+  }
+
+  const ACT = {
+    retour: (el) => { if (S.nav > 0 && history.length > 1) history.back(); else location.hash = el.dataset.href || '#/accueil'; },
+    recharger: () => location.reload(),
+    'auth-mode': (el) => { S.authMode = el.dataset.mode; afficherAuth(); },
+    deconnexion: (el) => run(el, async () => { await sb.auth.signOut(); arreter(); location.hash = ''; afficherAuth(); }),
+    'verifier-statut': (el) => run(el, () => verifierStatut(true)),
+    actualiser: (el) => run(el, async () => { S.comptes = null; await actualiser(true); toast('À jour'); }),
+    'cal-mode': (el) => { S.cal.mode = el.dataset.mode; rendu(); },
+    inscrire: (el) => run(el, async () => {
+      const b = await q(sb.from('benevolat').insert({ match_id: el.dataset.match, poste: el.dataset.poste }).select('id,match_id,poste,user_id').single());
+      S.benev = S.benev.filter((x) => x.id !== b.id).concat(b);
+      toast('Merci ! Vous êtes inscrit.');
+      rendu();
+    }),
+    'inscrire-autre': (el) => {
+      const sel = el.parentElement.querySelector('select');
+      if (!sel.value) { toast('Choisissez une personne', 'err'); return; }
+      run(el, async () => {
+        const b = await q(sb.from('benevolat').insert({ match_id: el.dataset.match, poste: el.dataset.poste, user_id: sel.value }).select('id,match_id,poste,user_id').single());
+        S.benev = S.benev.filter((x) => x.id !== b.id).concat(b);
+        toast('Inscription ajoutée');
+        rendu();
+      });
+    },
+    desinscrire: (el) => {
+      if (!window.confirm('Retirer cette inscription ?')) return;
+      run(el, async () => {
+        await q(sb.from('benevolat').delete().eq('id', el.dataset.id));
+        S.benev = S.benev.filter((b) => b.id !== el.dataset.id);
+        rendu();
+      });
+    },
+    repondre: (el) => run(el, async () => {
+      const row = await q(sb.from('convocations').update({ reponse: el.dataset.rep }).eq('match_id', el.dataset.match).eq('joueur_id', el.dataset.joueur)
+        .select('match_id,joueur_id,reponse,repondu_par,repondu_le').single());
+      S.conv = S.conv.filter((c) => !(c.match_id === row.match_id && c.joueur_id === row.joueur_id)).concat(row);
+      toast(row.reponse === 'present' ? 'Présence confirmée' : 'Absence notée');
+      rendu();
+    }),
+    'copier-conv': (el) => { const m = parId(S.matchs, el.dataset.id); if (m) copier(texteConvocation(m)); },
+    cocher: (el) => el.closest('form').querySelectorAll('input[name=j]').forEach((i) => { i.checked = !!el.dataset.val; }),
+    'suppr-match': (el) => {
+      if (!window.confirm('Supprimer ce rendez-vous ? Les convocations et les inscriptions de bénévoles seront aussi supprimées.')) return;
+      run(el, async () => {
+        await q(sb.from('matchs').delete().eq('id', el.dataset.id));
+        await reload('matchs', 'conv', 'benev');
+        toast('Supprimé');
+        location.hash = '#/calendrier';
+      });
+    },
+    'plus-anciens': (el) => chargerAnciens(el.dataset.fil, el),
+    bulle: (el) => el.classList.toggle('sel'),
+    'suppr-msg': (el) => {
+      if (!window.confirm('Supprimer ce message ?')) return;
+      run(el, async () => { await q(sb.from('messages').delete().eq('id', el.dataset.id)); retirerMessage(Number(el.dataset.id)); });
+    },
+    valider: (el) => run(el, async () => {
+      await q(sb.rpc('gerer_compte', { cible: el.dataset.id, nouveau_statut: 'valide', nouveau_role: null }));
+      await Promise.all([chargerComptes(true), reload('profils')]);
+      toast('Compte validé : choisissez ses catégories');
+      location.hash = `#/compte/${el.dataset.id}`;
+    }),
+    refuser: (el) => {
+      if (!window.confirm('Refuser ce compte ? La personne ne verra rien du club.')) return;
+      run(el, async () => {
+        await q(sb.rpc('gerer_compte', { cible: el.dataset.id, nouveau_statut: 'refuse', nouveau_role: null }));
+        await chargerComptes(true);
+        rendu();
+      });
+    },
+    'lier-parent': (el) => {
+      const sel = el.parentElement.querySelector('select');
+      if (!sel.value) { toast('Choisissez un compte', 'err'); return; }
+      run(el, async () => { await lier(el.dataset.joueur, sel.value); toast('Parent lié'); rendu(); });
+    },
+    'lier-enfant': (el) => {
+      const sel = el.parentElement.querySelector('select');
+      if (!sel.value) { toast('Choisissez un joueur', 'err'); return; }
+      run(el, async () => { await lier(sel.value, el.dataset.user); toast('Enfant lié'); rendu(); });
+    },
+    delier: (el) => {
+      if (!window.confirm('Retirer ce lien parent-enfant ?')) return;
+      run(el, async () => {
+        await q(sb.from('responsables').delete().eq('joueur_id', el.dataset.joueur).eq('user_id', el.dataset.user));
+        await reload('resp');
+        rendu();
+      });
+    },
+    'ajouter-membre': (el) => {
+      const carte = el.closest('.carte');
+      const user = carte.querySelector('.ajout-compte').value;
+      const fonction = carte.querySelector('.ajout-fonction').value;
+      if (!user) { toast('Choisissez un compte', 'err'); return; }
+      run(el, async () => {
+        await q(sb.from('adhesions').upsert({ user_id: user, categorie: el.dataset.cat, fonction }, { onConflict: 'user_id,categorie,fonction', ignoreDuplicates: true }));
+        if (fonction === 'joueur' && !S.joueurs.some((j) => j.compte === user && j.categorie === el.dataset.cat)) {
+          const p = S.profils.get(user) || {};
+          await q(sb.from('joueurs').insert({ categorie: el.dataset.cat, prenom: p.prenom || 'Joueur', nom: p.nom || '', compte: user }));
+        }
+        await reload('adh', 'joueurs');
+        toast('Membre ajouté');
+        rendu();
+      });
+    },
+    'retirer-membre': (el) => {
+      if (!window.confirm(`Retirer ${nomDe(el.dataset.user)} de ${catNom(el.dataset.cat)} ?`)) return;
+      run(el, async () => {
+        await q(sb.from('adhesions').delete().eq('user_id', el.dataset.user).eq('categorie', el.dataset.cat).eq('fonction', el.dataset.fonction));
+        await reload('adh');
+        rendu();
+      });
+    },
+    'suppr-joueur': (el) => {
+      if (!window.confirm('Retirer ce joueur de l\'effectif ? Ses convocations seront aussi supprimées.')) return;
+      run(el, async () => {
+        const j = parId(S.joueurs, el.dataset.id);
+        await q(sb.from('joueurs').delete().eq('id', el.dataset.id));
+        await reload('joueurs', 'resp', 'conv');
+        toast('Joueur retiré');
+        location.hash = `#/equipes/${enc(j ? j.categorie : '')}`;
+      });
+    },
+    'import-go': (el) => run(el, async () => {
+      const p = S.importPlan;
+      if (!p) return;
+      for (let i = 0; i < p.nouveaux.length; i += 100) await q(sb.from('matchs').insert(p.nouveaux.slice(i, i + 100)));
+      const maj = p.maj.slice();
+      const travail = async () => { while (maj.length) { const x = maj.shift(); await q(sb.from('matchs').update({ ...x.patch, maj_le: new Date().toISOString() }).eq('id', x.id)); } };
+      await Promise.all([travail(), travail(), travail(), travail()]);
+      await reload('matchs');
+      toast(`Calendrier mis à jour : ${p.nouveaux.length} ajout(s), ${p.maj.length} mise(s) à jour`);
+      S.importPlan = null;
+      location.hash = '#/calendrier';
+    }),
+    installer: async () => {
+      if (!S.installPrompt) return;
+      S.installPrompt.prompt();
+      S.installPrompt = null;
+      rendu();
+    },
+    'fermer-install': () => { localStorage.setItem('scsp.install.ferme', '1'); rendu(); },
+    'suppr-compte': (el) => {
+      if (!window.confirm('Supprimer définitivement votre compte ? Vos messages et inscriptions seront effacés. Cette action est irréversible.')) return;
+      run(el, async () => {
+        await q(sb.rpc('supprimer_mon_compte'));
+        await sb.auth.signOut();
+        arreter();
+        location.hash = '';
+        afficherAuth();
+        toast('Compte supprimé');
+      });
+    },
+  };
+
+  const FORM = {
+    login: (f) => busy(f, async () => {
+      await q(sb.auth.signInWithPassword({ email: f.elements.email.value.trim(), password: f.elements.mdp.value }));
+    }),
+    signup: (f) => busy(f, async () => {
+      const e = f.elements;
+      const data = await q(sb.auth.signUp({
+        email: e.email.value.trim(),
+        password: e.mdp.value,
+        options: { data: { prenom: e.prenom.value.trim(), nom: e.nom.value.trim(), demande: e.demande.value.trim() }, emailRedirectTo: location.origin + location.pathname },
+      }));
+      if (!data.session) {
+        root.innerHTML = cadreAuth('<h2>Vérifiez vos emails</h2><p>Ouvrez le lien reçu pour confirmer votre adresse, puis revenez vous connecter.</p><p class="bas"><button class="lien" data-act="auth-mode" data-mode="login">Retour à la connexion</button></p>');
+      }
+    }),
+    reset: (f) => busy(f, async () => {
+      await q(sb.auth.resetPasswordForEmail(f.elements.email.value.trim(), { redirectTo: location.origin + location.pathname }));
+      toast('Si un compte existe, un email vient de partir.');
+    }),
+    'nouveau-mdp': (f) => {
+      if (f.elements.mdp.value !== f.elements.mdp2.value) { toast('Les deux mots de passe sont différents', 'err'); return; }
+      busy(f, async () => {
+        await q(sb.auth.updateUser({ password: f.elements.mdp.value }));
+        S.recovery = false;
+        history.replaceState(null, '', location.pathname);
+        toast('Mot de passe changé');
+        S.started = false;
+        await lancer();
+      });
+    },
+    message: (f) => {
+      const boite = document.getElementById('fil');
+      const ta = f.elements.texte;
+      const texte = ta.value.trim();
+      if (!boite || !texte) return;
+      busy(f, async () => {
+        const m = await q(sb.from('messages').insert({ fil: boite.dataset.fil, texte }).select('id,fil,user_id,texte,cree_le').single());
+        ta.value = '';
+        hauteurAuto(ta);
+        ajouterMessage(m, false);
+        ta.focus();
+      });
+    },
+    convoquer: (f) => {
+      const m = parId(S.matchs, f.dataset.id);
+      if (!m) return;
+      const choisis = new Set([...f.querySelectorAll('input[name=j]:checked')].map((i) => i.value));
+      const avant = new Set(S.conv.filter((c) => c.match_id === m.id).map((c) => c.joueur_id));
+      const ajout = [...choisis].filter((id) => !avant.has(id));
+      const retrait = [...avant].filter((id) => !choisis.has(id));
+      busy(f, async () => {
+        if (ajout.length) await q(sb.from('convocations').insert(ajout.map((joueur_id) => ({ match_id: m.id, joueur_id }))));
+        if (retrait.length) await q(sb.from('convocations').delete().eq('match_id', m.id).in('joueur_id', retrait));
+        const rdv = f.elements.rdv.value || null;
+        const note = f.elements.note.value.trim();
+        if (hhmm(rdv) !== hhmm(m.rdv) || note !== m.note) await q(sb.from('matchs').update({ rdv, note, maj_le: new Date().toISOString() }).eq('id', m.id));
+        await reload('matchs', 'conv');
+        if (f.elements.annoncer.checked && choisis.size) {
+          const texte = texteConvocation(parId(S.matchs, m.id));
+          const msg = await q(sb.from('messages').insert({ fil: m.categorie, texte }).select('id,fil,user_id,texte,cree_le').single());
+          ajouterMessage(msg, false);
+        }
+        toast('Convocation enregistrée');
+        location.hash = `#/match/${m.id}`;
+      });
+    },
+    match: (f) => {
+      const e = f.elements;
+      const val = (n) => String(e[n].value || '').trim();
+      const nb = (n) => { const x = parseInt(val(n), 10); return Number.isFinite(x) && x >= 0 ? x : null; };
+      const domicile = e.domicile.value === '1';
+      const row = {
+        type: val('type'), categorie: val('categorie') || null, equipe: val('equipe'), adversaire: val('adversaire'), domicile,
+        competition: val('competition'), jour: val('jour'), heure: val('heure') || null, rdv: val('rdv') || null,
+        lieu: val('lieu') || (domicile ? STADE : ''), arbitre_designe: e.arbitre_designe.checked,
+        buts_pour: nb('buts_pour'), buts_contre: nb('buts_contre'), note: val('note'), maj_le: new Date().toISOString(),
+      };
+      if ((row.buts_pour == null) !== (row.buts_contre == null)) { toast('Indiquez les deux scores, ou aucun', 'err'); return; }
+      busy(f, async () => {
+        const id = f.dataset.id;
+        const res = id
+          ? await q(sb.from('matchs').update(row).eq('id', id).select('id').single())
+          : await q(sb.from('matchs').insert(row).select('id').single());
+        await reload('matchs');
+        toast('Enregistré');
+        location.hash = `#/match/${res.id}`;
+      });
+    },
+    joueur: (f) => {
+      const e = f.elements;
+      const num = parseInt(e.numero.value, 10);
+      const row = {
+        prenom: e.prenom.value.trim(), nom: e.nom.value.trim(), numero: Number.isFinite(num) ? num : null,
+        poste: e.poste.value.trim(), categorie: e.categorie.value, compte: e.compte.value || null,
+      };
+      busy(f, async () => {
+        const id = f.dataset.id;
+        if (id) await q(sb.from('joueurs').update(row).eq('id', id));
+        else await q(sb.from('joueurs').insert(row));
+        if (row.compte) await q(sb.from('adhesions').upsert({ user_id: row.compte, categorie: row.categorie, fonction: 'joueur' }, { onConflict: 'user_id,categorie,fonction', ignoreDuplicates: true }));
+        await reload('joueurs', 'adh');
+        toast('Joueur enregistré');
+        location.hash = `#/equipes/${enc(row.categorie)}`;
+      });
+    },
+    compte: (f) => {
+      const id = f.dataset.id;
+      const c = (S.comptes || []).find((x) => x.id === id);
+      if (!c) return;
+      const statut = f.elements.statut.value;
+      const role = f.elements.role.value;
+      const voulu = new Set([...f.querySelectorAll('input[name=adh]:checked')].map((i) => i.value));
+      const actuel = new Set(adhDe(id).map((a) => `${a.categorie}|${a.fonction}`));
+      const ajout = [...voulu].filter((x) => !actuel.has(x));
+      const retrait = [...actuel].filter((x) => !voulu.has(x));
+      busy(f, async () => {
+        if (statut !== c.statut || role !== c.role) {
+          await q(sb.rpc('gerer_compte', { cible: id, nouveau_statut: statut !== c.statut ? statut : null, nouveau_role: role !== c.role ? role : null }));
+        }
+        if (ajout.length) await q(sb.from('adhesions').insert(ajout.map((x) => { const [categorie, fonction] = x.split('|'); return { user_id: id, categorie, fonction }; })));
+        for (const x of retrait) {
+          const [categorie, fonction] = x.split('|');
+          await q(sb.from('adhesions').delete().eq('user_id', id).eq('categorie', categorie).eq('fonction', fonction));
+        }
+        for (const x of ajout.filter((y) => y.endsWith('|joueur'))) {
+          const cat = x.split('|')[0];
+          if (!S.joueurs.some((j) => j.compte === id && j.categorie === cat)) {
+            await q(sb.from('joueurs').insert({ categorie: cat, prenom: c.prenom || 'Joueur', nom: c.nom || '', compte: id }));
+          }
+        }
+        await Promise.all([chargerComptes(true), reload('adh', 'joueurs', 'profils')]);
+        toast('Compte mis à jour');
+        rendu();
+      });
+    },
+    profil: (f) => busy(f, async () => {
+      const row = { prenom: f.elements.prenom.value.trim(), nom: f.elements.nom.value.trim() };
+      await q(sb.from('profils').update(row).eq('id', S.me.id));
+      await reload('profils');
+      toast('Nom enregistré');
+      rendu();
+    }),
+    mdp: (f) => busy(f, async () => {
+      await q(sb.auth.updateUser({ password: f.elements.mdp.value }));
+      f.reset();
+      toast('Mot de passe changé');
+    }),
+  };
+
+  const CHG = {
+    'cal-filtre': (el) => { S.cal.filtre = el.value; rendu(); },
+    'import-fichier': (el) => {
+      const fichier = el.files && el.files[0];
+      if (!fichier) return;
+      const lecteur = new FileReader();
+      lecteur.onload = () => {
+        try {
+          S.importPlan = preparerImport(String(lecteur.result));
+          apercuImport();
+        } catch (e) {
+          S.importPlan = null;
+          document.getElementById('import-apercu').innerHTML = `<p class="discret">${esc(errMsg(e))}</p>`;
+        }
+      };
+      lecteur.readAsText(fichier, 'utf-8');
+    },
+  };
+
+  function hauteurAuto(ta) {
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.min(ta.scrollHeight + 2, 140)}px`;
+  }
+
+  /* ================= Écouteurs ================= */
+  document.addEventListener('click', (e) => {
+    const lienSimple = e.target.closest('a[href]');
+    if (lienSimple && !lienSimple.dataset.act) return;
+    const el = e.target.closest('[data-act]');
+    if (!el || !ACT[el.dataset.act]) return;
+    e.preventDefault();
+    ACT[el.dataset.act](el, e);
+  });
+  document.addEventListener('submit', (e) => {
+    const f = e.target;
+    if (!f.dataset || !FORM[f.dataset.form]) return;
+    e.preventDefault();
+    FORM[f.dataset.form](f, e);
+  });
+  document.addEventListener('change', (e) => {
+    const el = e.target.closest('[data-change]');
+    if (el && CHG[el.dataset.change]) CHG[el.dataset.change](el, e);
+  });
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.matches('.saisie textarea')) hauteurAuto(t);
+    if (t.dataset.input === 'bureau-filtre') {
+      S.bureauFiltre = t.value;
+      const box = document.getElementById('liste-comptes');
+      if (box) box.innerHTML = listeComptesHtml();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (e.key === 'Enter' && !e.shiftKey && t.matches && t.matches('.saisie textarea') && !window.matchMedia('(pointer: coarse)').matches) {
+      e.preventDefault();
+      t.form.requestSubmit();
+    }
+  });
+  document.addEventListener('focusout', () => {
+    if (!S.pendingRender) return;
+    setTimeout(() => {
+      const def = ROUTES[route().nom] || ROUTES.accueil;
+      if (def.form) return;
+      S.pendingRender = false;
+      planifierRendu();
+    }, 250);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    const f = filOuvert();
+    if (f) marquerLu(f);
+    actualiser(false);
+  });
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    S.installPrompt = e;
+    if (valide() && ['accueil', 'profil'].includes(route().nom)) planifierRendu();
+  });
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+  }
+
+  demarrer();
+}());

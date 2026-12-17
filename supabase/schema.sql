@@ -1,0 +1,475 @@
+-- =====================================================================
+-- Appli SCSP : base de données (Supabase / PostgreSQL)
+-- À exécuter une fois dans l'éditeur SQL du projet Supabase.
+-- Le script peut être relancé sans danger : il ne supprime aucune donnée.
+-- =====================================================================
+
+-- ---------- Tables ----------
+
+-- Catégories : une par groupe d'âge, avec un fil de discussion chacune.
+create table if not exists public.categories (
+  id text primary key,
+  nom text not null,
+  ordre int not null default 0
+);
+
+insert into public.categories (id, nom, ordre) values
+  ('Seniors', 'Seniors', 1),
+  ('Seniors F', 'Seniors féminines', 2),
+  ('U15', 'U15', 3),
+  ('U15F', 'U15 féminines', 4),
+  ('U13', 'U13', 5),
+  ('U11', 'U11', 6),
+  ('U9', 'U9', 7),
+  ('U7', 'U7', 8)
+on conflict (id) do nothing;
+
+-- Profils : un par compte. Le premier compte créé devient administrateur.
+create table if not exists public.profils (
+  id uuid primary key references auth.users (id) on delete cascade,
+  prenom text not null default '',
+  nom text not null default '',
+  demande text not null default '',
+  role text not null default 'membre' check (role in ('membre', 'dirigeant', 'admin')),
+  statut text not null default 'en_attente' check (statut in ('en_attente', 'valide', 'refuse')),
+  cree_le timestamptz not null default now()
+);
+
+-- Adhésions : à quelles catégories un compte a accès, et à quel titre.
+create table if not exists public.adhesions (
+  user_id uuid not null references public.profils (id) on delete cascade,
+  categorie text not null references public.categories (id) on delete cascade,
+  fonction text not null check (fonction in ('joueur', 'parent', 'coach')),
+  primary key (user_id, categorie, fonction)
+);
+
+-- Joueurs : avec ou sans compte (les enfants n'ont pas de compte, leurs parents si).
+create table if not exists public.joueurs (
+  id uuid primary key default gen_random_uuid(),
+  categorie text not null references public.categories (id),
+  prenom text not null,
+  nom text not null default '',
+  numero int,
+  poste text not null default '',
+  compte uuid references public.profils (id) on delete set null,
+  cree_le timestamptz not null default now()
+);
+
+-- Responsables : les parents d'un joueur.
+create table if not exists public.responsables (
+  joueur_id uuid not null references public.joueurs (id) on delete cascade,
+  user_id uuid not null references public.profils (id) on delete cascade,
+  primary key (joueur_id, user_id)
+);
+
+-- Matchs, plateaux, tournois et événements du club.
+create table if not exists public.matchs (
+  id uuid primary key default gen_random_uuid(),
+  fff text unique,
+  type text not null default 'Match' check (type in ('Match', 'Plateau', 'Tournoi', 'Événement')),
+  categorie text references public.categories (id),
+  equipe text not null default '',
+  adversaire text not null default '',
+  domicile boolean not null default true,
+  competition text not null default '',
+  jour date not null,
+  heure time,
+  rdv time,
+  lieu text not null default '',
+  arbitre_designe boolean not null default false,
+  buts_pour int check (buts_pour >= 0),
+  buts_contre int check (buts_contre >= 0),
+  note text not null default '',
+  maj_le timestamptz not null default now()
+);
+create index if not exists matchs_jour on public.matchs (jour);
+
+-- Convocations : une ligne par joueur convoqué, avec sa réponse.
+create table if not exists public.convocations (
+  match_id uuid not null references public.matchs (id) on delete cascade,
+  joueur_id uuid not null references public.joueurs (id) on delete cascade,
+  reponse text check (reponse in ('present', 'absent')),
+  repondu_par uuid references public.profils (id) on delete set null,
+  repondu_le timestamptz,
+  primary key (match_id, joueur_id)
+);
+
+-- Bénévolat : qui tient quel poste sur quel match.
+create table if not exists public.benevolat (
+  id uuid primary key default gen_random_uuid(),
+  match_id uuid not null references public.matchs (id) on delete cascade,
+  poste text not null,
+  user_id uuid not null default auth.uid () references public.profils (id) on delete cascade,
+  cree_le timestamptz not null default now(),
+  unique (match_id, poste, user_id)
+);
+
+-- Messages des fils de discussion : 'general', 'bureau' ou l'id d'une catégorie.
+create table if not exists public.messages (
+  id bigint generated always as identity primary key,
+  fil text not null,
+  user_id uuid not null default auth.uid () references public.profils (id) on delete cascade,
+  texte text not null check (char_length(texte) between 1 and 2000),
+  cree_le timestamptz not null default now()
+);
+create index if not exists messages_fil on public.messages (fil, cree_le desc);
+
+-- ---------- Fonctions d'accès ----------
+
+create or replace function public.est_valide () returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profils where id = auth.uid () and statut = 'valide');
+$$;
+
+create or replace function public.est_dirigeant () returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profils
+                 where id = auth.uid () and statut = 'valide' and role in ('dirigeant', 'admin'));
+$$;
+
+create or replace function public.est_admin () returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profils
+                 where id = auth.uid () and statut = 'valide' and role = 'admin');
+$$;
+
+create or replace function public.dans_categorie (cat text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.est_valide () and exists (
+    select 1 from public.adhesions where user_id = auth.uid () and categorie = cat);
+$$;
+
+create or replace function public.est_coach (cat text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.est_valide () and exists (
+    select 1 from public.adhesions
+    where user_id = auth.uid () and categorie = cat and fonction = 'coach');
+$$;
+
+-- Qui lit quel fil : le général pour tous, le bureau pour les dirigeants,
+-- le fil d'une catégorie pour ses membres (et les dirigeants).
+create or replace function public.peut_lire_fil (f text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.est_valide () and (
+    f = 'general'
+    or public.est_dirigeant ()
+    or (f <> 'bureau' and public.dans_categorie (f)));
+$$;
+
+-- Le compte connecté est-il parent (responsable) de ce joueur ?
+create or replace function public.est_responsable (j uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.est_valide () and exists (
+    select 1 from public.responsables where joueur_id = j and user_id = auth.uid ());
+$$;
+
+-- Ce joueur est-il le compte connecté lui-même ?
+create or replace function public.est_moi (j uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.est_valide () and exists (
+    select 1 from public.joueurs where id = j and compte = auth.uid ());
+$$;
+
+-- Le compte connecté est-il coach de la catégorie de ce joueur ?
+create or replace function public.coach_du_joueur (j uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.joueurs where id = j and public.est_coach (categorie));
+$$;
+
+-- Foot à 11 : il faut un arbitre de touche.
+create or replace function public.foot_a_11 (m public.matchs) returns boolean
+language sql stable as $$
+  select coalesce(m.categorie, '') not in ('U13', 'U11', 'U9', 'U7')
+     and m.equipe <> 'Seniors F2'
+     and m.competition !~* '(^|[^A-Z0-9])A 8([^0-9]|$)';
+$$;
+
+-- Postes de bénévoles demandés pour un match :
+-- à domicile : buvette, arbitre de touche, arbitre central si aucun arbitre n'est désigné ;
+-- à l'extérieur : arbitre de touche.
+create or replace function public.postes_requis (m public.matchs) returns text[]
+language sql stable as $$
+  select case
+    when m.type = 'Événement' then array['Installation', 'Buvette', 'Rangement']
+    when m.type <> 'Match' then case when m.domicile then array['Buvette'] else array[]::text[] end
+    else array_remove(array[
+      case when m.domicile then 'Buvette' end,
+      case when public.foot_a_11 (m) then 'Arbitre de touche' end,
+      case when m.domicile and not m.arbitre_designe then 'Arbitre central' end
+    ], null)
+  end;
+$$;
+
+create or replace function public.places_poste (p text) returns int
+language sql immutable as $$
+  select case p when 'Buvette' then 2 when 'Installation' then 3 when 'Rangement' then 3 else 1 end;
+$$;
+
+-- ---------- Déclencheurs ----------
+
+-- Profil créé automatiquement à l'inscription.
+create or replace function public.nouveau_compte () returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  premier boolean;
+begin
+  select not exists (select 1 from public.profils) into premier;
+  insert into public.profils (id, prenom, nom, demande, role, statut)
+  values (
+    new.id,
+    left(coalesce(new.raw_user_meta_data ->> 'prenom', ''), 60),
+    left(coalesce(new.raw_user_meta_data ->> 'nom', ''), 60),
+    left(coalesce(new.raw_user_meta_data ->> 'demande', ''), 300),
+    case when premier then 'admin' else 'membre' end,
+    case when premier then 'valide' else 'en_attente' end);
+  return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.nouveau_compte ();
+
+-- Inscription à un poste : seulement les postes demandés, dans la limite des places.
+create or replace function public.verifier_benevolat () returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  m public.matchs;
+  n int;
+begin
+  perform pg_advisory_xact_lock(hashtext(new.match_id::text || new.poste));
+  select * into m from public.matchs where id = new.match_id;
+  if not found then
+    raise exception 'Match introuvable';
+  end if;
+  if not (new.poste = any (public.postes_requis (m))) then
+    raise exception 'Ce poste n''est pas demandé pour ce match';
+  end if;
+  select count(*) into n from public.benevolat where match_id = new.match_id and poste = new.poste;
+  if n >= public.places_poste (new.poste) then
+    raise exception 'Ce poste est déjà pourvu';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists benevolat_verif on public.benevolat;
+create trigger benevolat_verif
+  before insert on public.benevolat
+  for each row execute function public.verifier_benevolat ();
+
+-- Réponse à une convocation : on garde qui a répondu et quand.
+create or replace function public.trace_reponse () returns trigger
+language plpgsql as $$
+begin
+  if new.reponse is distinct from old.reponse then
+    new.repondu_par := auth.uid ();
+    new.repondu_le := now();
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists convocation_reponse on public.convocations;
+create trigger convocation_reponse
+  before update on public.convocations
+  for each row execute function public.trace_reponse ();
+
+-- ---------- Gestion des comptes par les dirigeants ----------
+
+create or replace function public.gerer_compte (cible uuid, nouveau_statut text, nouveau_role text)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  actuel public.profils;
+begin
+  if not public.est_dirigeant () then
+    raise exception 'Réservé aux dirigeants';
+  end if;
+  select * into actuel from public.profils where id = cible;
+  if not found then
+    raise exception 'Compte introuvable';
+  end if;
+  if (actuel.role in ('dirigeant', 'admin') or nouveau_role in ('dirigeant', 'admin'))
+     and not public.est_admin () then
+    raise exception 'Seul un administrateur peut gérer les dirigeants';
+  end if;
+  if cible = auth.uid () and nouveau_role is distinct from actuel.role and nouveau_role is not null then
+    raise exception 'Vous ne pouvez pas changer votre propre rôle';
+  end if;
+  update public.profils
+     set statut = coalesce(nouveau_statut, statut),
+         role = coalesce(nouveau_role, role)
+   where id = cible;
+end $$;
+
+revoke all on function public.gerer_compte (uuid, text, text) from public, anon;
+grant execute on function public.gerer_compte (uuid, text, text) to authenticated;
+
+-- Liste des comptes pour les dirigeants (avec l'email et la demande d'inscription).
+create or replace function public.liste_comptes ()
+returns table (id uuid, prenom text, nom text, email text, demande text,
+               role text, statut text, cree_le timestamptz)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.est_dirigeant () then
+    raise exception 'Réservé aux dirigeants';
+  end if;
+  return query
+    select p.id, p.prenom, p.nom, u.email::text, p.demande, p.role, p.statut, p.cree_le
+      from public.profils p join auth.users u on u.id = p.id
+     order by p.statut = 'en_attente' desc, p.nom, p.prenom;
+end $$;
+
+revoke all on function public.liste_comptes () from public, anon;
+grant execute on function public.liste_comptes () to authenticated;
+
+-- Chacun peut supprimer son compte et ses données (RGPD).
+create or replace function public.supprimer_mon_compte ()
+returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid () is null then
+    raise exception 'Non connecté';
+  end if;
+  if public.est_admin ()
+     and (select count(*) from public.profils where role = 'admin' and statut = 'valide') = 1 then
+    raise exception 'Vous êtes le seul administrateur : nommez-en un autre avant de supprimer votre compte';
+  end if;
+  delete from auth.users where id = auth.uid ();
+end $$;
+
+revoke all on function public.supprimer_mon_compte () from public, anon;
+grant execute on function public.supprimer_mon_compte () to authenticated;
+
+-- ---------- Droits (Row Level Security) ----------
+
+alter table public.categories enable row level security;
+alter table public.profils enable row level security;
+alter table public.adhesions enable row level security;
+alter table public.joueurs enable row level security;
+alter table public.responsables enable row level security;
+alter table public.matchs enable row level security;
+alter table public.convocations enable row level security;
+alter table public.benevolat enable row level security;
+alter table public.messages enable row level security;
+
+-- Catégories
+drop policy if exists categories_lire on public.categories;
+create policy categories_lire on public.categories for select to authenticated using (true);
+drop policy if exists categories_admin on public.categories;
+create policy categories_admin on public.categories for all to authenticated
+  using (public.est_admin ()) with check (public.est_admin ());
+
+-- Profils : chacun voit le sien ; les membres validés voient les noms des autres.
+drop policy if exists profils_lire on public.profils;
+create policy profils_lire on public.profils for select to authenticated
+  using (id = auth.uid () or public.est_valide ());
+drop policy if exists profils_modifier on public.profils;
+create policy profils_modifier on public.profils for update to authenticated
+  using (id = auth.uid ()) with check (id = auth.uid ());
+revoke insert, update, delete on public.profils from anon, authenticated;
+grant update (prenom, nom) on public.profils to authenticated;
+-- La demande d'inscription n'est lisible que par les dirigeants (fonction liste_comptes).
+revoke select on public.profils from anon, authenticated;
+grant select (id, prenom, nom, role, statut, cree_le) on public.profils to authenticated;
+
+-- Adhésions : gérées par les dirigeants.
+drop policy if exists adhesions_lire on public.adhesions;
+create policy adhesions_lire on public.adhesions for select to authenticated
+  using (user_id = auth.uid () or public.est_dirigeant () or public.dans_categorie (categorie));
+drop policy if exists adhesions_gerer on public.adhesions;
+create policy adhesions_gerer on public.adhesions for all to authenticated
+  using (public.est_dirigeant () or (fonction <> 'coach' and public.est_coach (categorie)))
+  with check (public.est_dirigeant () or (fonction <> 'coach' and public.est_coach (categorie)));
+
+-- Joueurs : visibles dans leur catégorie, gérés par les coachs et les dirigeants.
+drop policy if exists joueurs_lire on public.joueurs;
+create policy joueurs_lire on public.joueurs for select to authenticated
+  using (public.est_dirigeant () or public.dans_categorie (categorie)
+         or (public.est_valide () and compte = auth.uid ()) or public.est_responsable (id));
+drop policy if exists joueurs_gerer on public.joueurs;
+create policy joueurs_gerer on public.joueurs for all to authenticated
+  using (public.est_dirigeant () or public.est_coach (categorie))
+  with check (public.est_dirigeant () or public.est_coach (categorie));
+
+-- Responsables
+drop policy if exists responsables_lire on public.responsables;
+create policy responsables_lire on public.responsables for select to authenticated
+  using (user_id = auth.uid () or public.est_dirigeant () or public.coach_du_joueur (joueur_id));
+drop policy if exists responsables_gerer on public.responsables;
+create policy responsables_gerer on public.responsables for all to authenticated
+  using (public.est_dirigeant () or public.coach_du_joueur (joueur_id))
+  with check (public.est_dirigeant () or public.coach_du_joueur (joueur_id));
+
+-- Matchs : tout le club voit le calendrier ; coachs et dirigeants le modifient.
+drop policy if exists matchs_lire on public.matchs;
+create policy matchs_lire on public.matchs for select to authenticated
+  using (public.est_valide ());
+drop policy if exists matchs_gerer on public.matchs;
+create policy matchs_gerer on public.matchs for all to authenticated
+  using (public.est_dirigeant () or (categorie is not null and public.est_coach (categorie)))
+  with check (public.est_dirigeant () or (categorie is not null and public.est_coach (categorie)));
+
+-- Convocations : visibles dans la catégorie ; les coachs convoquent ;
+-- les parents et le joueur lui-même répondent.
+drop policy if exists convocations_lire on public.convocations;
+create policy convocations_lire on public.convocations for select to authenticated
+  using (public.est_dirigeant ()
+         or exists (select 1 from public.matchs m where m.id = match_id and public.dans_categorie (m.categorie))
+         or public.est_responsable (joueur_id) or public.est_moi (joueur_id));
+drop policy if exists convocations_ajouter on public.convocations;
+create policy convocations_ajouter on public.convocations for insert to authenticated
+  with check (public.est_dirigeant ()
+         or exists (select 1 from public.matchs m where m.id = match_id and public.est_coach (m.categorie)));
+drop policy if exists convocations_retirer on public.convocations;
+create policy convocations_retirer on public.convocations for delete to authenticated
+  using (public.est_dirigeant ()
+         or exists (select 1 from public.matchs m where m.id = match_id and public.est_coach (m.categorie)));
+drop policy if exists convocations_repondre on public.convocations;
+create policy convocations_repondre on public.convocations for update to authenticated
+  using (public.est_dirigeant ()
+         or exists (select 1 from public.matchs m where m.id = match_id and public.est_coach (m.categorie))
+         or public.est_responsable (joueur_id) or public.est_moi (joueur_id))
+  with check (true);
+revoke update on public.convocations from anon, authenticated;
+grant update (reponse) on public.convocations to authenticated;
+
+-- Bénévolat : tout membre validé s'inscrit lui-même ; il se désinscrit, ou un dirigeant le retire.
+drop policy if exists benevolat_lire on public.benevolat;
+create policy benevolat_lire on public.benevolat for select to authenticated
+  using (public.est_valide ());
+drop policy if exists benevolat_inscrire on public.benevolat;
+create policy benevolat_inscrire on public.benevolat for insert to authenticated
+  with check (public.est_valide () and (user_id = auth.uid () or public.est_dirigeant ()));
+drop policy if exists benevolat_retirer on public.benevolat;
+create policy benevolat_retirer on public.benevolat for delete to authenticated
+  using (user_id = auth.uid () or public.est_dirigeant ());
+revoke update on public.benevolat from anon, authenticated;
+
+-- Messages
+drop policy if exists messages_lire on public.messages;
+create policy messages_lire on public.messages for select to authenticated
+  using (public.peut_lire_fil (fil));
+drop policy if exists messages_ecrire on public.messages;
+create policy messages_ecrire on public.messages for insert to authenticated
+  with check (user_id = auth.uid () and public.peut_lire_fil (fil));
+drop policy if exists messages_supprimer on public.messages;
+create policy messages_supprimer on public.messages for delete to authenticated
+  using (user_id = auth.uid () or public.est_dirigeant ());
+revoke update on public.messages from anon, authenticated;
+
+-- Rien pour les visiteurs non connectés.
+revoke all on all tables in schema public from anon;
+
+-- ---------- Temps réel (discussions, convocations, bénévoles, calendrier) ----------
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['messages', 'convocations', 'benevolat', 'matchs'] loop
+    begin
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    exception when duplicate_object then null;
+    end;
+  end loop;
+end $$;
