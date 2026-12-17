@@ -903,6 +903,10 @@
       const set = new Set(myCats());
       matchs = matchs.filter((m) => !m.categorie || set.has(m.categorie));
       seances = seances.filter((e) => set.has(e.categorie));
+    } else if (c.filtre.startsWith('cat:')) {
+      const cat = c.filtre.slice(4);
+      matchs = matchs.filter((m) => m.categorie === cat);
+      seances = seances.filter((e) => e.categorie === cat);
     } else if (c.filtre !== 'tout') {
       const cat = (S.matchs.find((m) => m.equipe === c.filtre) || {}).categorie;
       matchs = matchs.filter((m) => m.equipe === c.filtre);
@@ -918,9 +922,12 @@
       h += `<div class="puces">${[['tout', 'Tout'], ['matchs', 'Matchs'], ['entr', 'Entraînements']]
         .map(([k, l]) => `<button class="puce${c.type === k ? ' on' : ''}" data-act="cal-type" data-type="${k}">${l}</button>`).join('')}</div>`;
     }
-    h += `<div class="filtres"><select data-change="cal-filtre" aria-label="Équipe">
+    // Entraînements : par catégorie (Seniors = équipes 1 et 2) ; matchs : par catégorie ou par équipe.
+    const optCats = S.cats.filter((x) => !x.en_veille || x.id === c.filtre.slice(4)).map((x) => opt(`cat:${x.id}`, x.nom, c.filtre)).join('');
+    const optEquipes = equipesListe().map((e) => opt(e, e, c.filtre)).join('');
+    h += `<div class="filtres"><select data-change="cal-filtre" aria-label="${avenir && c.type === 'entr' ? 'Catégorie' : 'Catégorie ou équipe'}">
         ${aDesCats ? opt('mes', 'Mes équipes', c.filtre) : ''}${opt('tout', 'Tout le club', c.filtre)}
-        ${equipesListe().map((e) => opt(e, e, c.filtre)).join('')}</select></div>`;
+        ${avenir && c.type === 'entr' ? optCats : `<optgroup label="Catégories">${optCats}</optgroup><optgroup label="Équipes">${optEquipes}</optgroup>`}</select></div>`;
     if (coachCats().length) {
       h += `<div class="boutons ajout-agenda"><a class="btn sec petit" href="#/entrainement">+ Entraînement</a><a class="btn sec petit" href="#/nouveau">+ Match ou événement</a></div>`;
     }
@@ -1461,7 +1468,15 @@
     'verifier-statut': (el) => run(el, () => verifierStatut(true)),
     actualiser: (el) => run(el, async () => { S.comptes = null; await actualiser(true); toast('À jour'); }),
     'cal-mode': (el) => { S.cal.mode = el.dataset.mode; rendu(); },
-    'cal-type': (el) => { S.cal.type = el.dataset.type; rendu(); },
+    'cal-type': (el) => {
+      S.cal.type = el.dataset.type;
+      const f = S.cal.filtre;
+      if (S.cal.type === 'entr' && f && !['mes', 'tout'].includes(f) && !f.startsWith('cat:')) {
+        const m = S.matchs.find((x) => x.equipe === f);
+        S.cal.filtre = m && m.categorie ? `cat:${m.categorie}` : 'tout';
+      }
+      rendu();
+    },
     presence: (el) => run(el, async () => {
       const eid = el.dataset.entr;
       const jid = el.dataset.joueur;
