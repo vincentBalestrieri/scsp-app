@@ -20,7 +20,7 @@ values
 ('/competition/match/80707635-s-c-st-pourcinois-u-s-vallonnaise', 'Match', 'U15', 'U15', 'VALLON U. S.', true, 'U15 DEPARTEMENTAL 2 - U15 - U14 Journée 6', '2026-12-12', '15:00', 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE', false, 2, 3, ''),
 ('/competition/match/78793555-s-c-st-pourcinois-sporting-club-creuzier-le-neuf-portugal', 'Match', 'Seniors', 'Seniors 1', 'SPORTING PORTUGAL', true, 'DEPARTEMENTAL 3 GREEN BATI - Senior Journée 10', '2026-12-12', '20:00', 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE', false, 1, 3, ''),
 ('/competition/match/56111306-s-c-st-pourcinois-saligny-pierrefitte-foot', 'Match', 'Seniors', 'Seniors 2', 'SPF', true, 'DEPARTEMENTAL 4 - Senior Journée 10', '2026-12-13', '15:00', 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE', false, 1, 5, ''),
-('/competition/match/56109396-s-c-gannatois-s-c-st-pourcinois', 'Match', 'Seniors', 'Seniors 1', 'GANNAT S.C.', false, 'DEPARTEMENTAL 3 GREEN BATI - Senior Journée 8', '2026-12-19', '19:00', 'STADE MUNICIPAL, ZAC LE GRAND CHEMIN, 03330 BELLENAVES', true, null, null, ''),
+('/competition/match/56109396-s-c-gannatois-s-c-st-pourcinois', 'Match', 'Seniors', 'Seniors 1', 'GANNAT S.C.', false, 'DEPARTEMENTAL 3 GREEN BATI - Senior Journée 8', '2026-12-19', '19:00', 'CENTRE OMNISPORT DE BELLENAVES, 4 RUE DE LA REBONDINE, 03330 BELLENAVES', true, null, null, ''),
 ('/competition/match/80707639-a-s-louchyssoise-s-c-st-pourcinois', 'Match', 'U15', 'U15', 'ENT.LOUCHY/MONETAY', false, 'U15 DEPARTEMENTAL 2 - U15 - U14 Journée 7', '2027-01-30', '15:00', 'STADE DANIEL DECHET, RUE DES ECOLIERS, 03500 LOUCHY MONTFAND', false, null, null, ''),
 ('/competition/match/56111313-u-s-chevagnoise-s-c-st-pourcinois', 'Match', 'Seniors', 'Seniors 2', 'CHEVAGNES U.S. 2', false, 'DEPARTEMENTAL 4 - Senior Journée 11', '2027-01-31', '13:00', 'STADE ALFRED AUTISSIER, ROUTE DE PARAY LE FRESIL, 03230 CHEVAGNES', false, null, null, ''),
 ('/competition/match/81252197-s-c-st-pourcinois-commentry-f-c', 'Match', 'Seniors F', 'Seniors F11', 'COMMENTRY F.C.', true, 'CHALLENGE LANOIX A 11 - Senior F 1/4 FINALE', '2027-01-31', '14:30', 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE', false, null, null, ''),
@@ -81,5 +81,5 @@ on conflict (fff) do update set
   buts_contre = coalesce(excluded.buts_contre, public.matchs.buts_contre),
   maj_le = now();
 
--- 18/12/2026 : la FFF place désormais Gannat - SCSP du 19/12 à Bellenaves (comme l'affiche du club) : la note « lieu à vérifier » n'a plus lieu d'être.
+-- 18/12/2026 : Gannat - SCSP du 19/12 se joue à 19h au centre omnisport de Bellenaves (confirmé par le club ; la FFF indique le stade municipal) : la note « lieu à vérifier » n'a plus lieu d'être.
 update public.matchs set note = '' where fff = '/competition/match/56109396-s-c-gannatois-s-c-st-pourcinois' and note like 'L''affiche du club%';
