@@ -294,12 +294,56 @@ body.chat main#vue { padding: 0; max-width: none; }
 .plus { align-self: center; margin: .3rem 0; }
 .saisie {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 15;
-  display: flex; gap: .5rem; align-items: flex-end;
+  display: flex; flex-direction: column; gap: .45rem;
   padding: .55rem .6rem calc(.55rem + var(--sb)); background: #fff; border-top: 1px solid var(--ligne);
 }
+.saisie-ligne { display: flex; gap: .4rem; align-items: flex-end; }
 .saisie textarea { flex: 1; min-height: 44px; max-height: 140px; border-radius: 22px; padding: .6rem .9rem; resize: none; }
 .envoyer { width: 44px; height: 44px; border-radius: 50%; background: var(--rouge); color: #fff; flex: none; }
 .envoyer svg { width: 22px; height: 22px; }
+
+/* ---------- Photos ---------- */
+.joindre { position: relative; width: 44px; height: 44px; border-radius: 50%; color: var(--discret); flex: none; cursor: pointer; }
+.joindre:hover { color: var(--rouge); }
+.joindre input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.joindre:focus-within { outline: 2px solid var(--rouge); outline-offset: 1px; }
+.a-envoyer { display: flex; gap: .5rem; align-items: center; overflow-x: auto; padding-top: .15rem; }
+.a-envoyer[hidden] { display: none; }
+.a-envoyer .discret { font-size: .8rem; line-height: 1.25; min-width: 140px; }
+.a-env { position: relative; flex: none; }
+.a-env img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; display: block; background: #ddd; }
+.a-env .retirer { position: absolute; top: -6px; right: -6px; width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; background: var(--noir); color: #fff; padding: 0; display: flex; align-items: center; justify-content: center; }
+.a-env .retirer svg { width: 14px; height: 14px; stroke-width: 2.6; }
+body.chat.envoi-photos .fil { padding-bottom: calc(170px + var(--sb)); }
+.bulle.a-photo { padding: .3rem .3rem .3rem; }
+.bulle.a-photo .auteur, .bulle.a-photo .texte, .bulle.a-photo .heure { padding: 0 .4rem; }
+.bulle.a-photo .suppr { margin-left: .4rem; }
+.bulle-photo, .g-photo { display: block; border: 0; padding: 0; background: #d9d9de; overflow: hidden; cursor: zoom-in; }
+.bulle-photo { border-radius: 12px; margin: .15rem 0 .2rem; }
+.bulle-photo img { display: block; width: min(250px, 64vw); height: auto; max-height: 340px; object-fit: cover; }
+.bulle-photo.indispo, .g-photo.indispo { cursor: default; }
+.galerie { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: .6rem 0; }
+.g-photo { aspect-ratio: 1; border-radius: 6px; }
+.g-photo img { display: block; width: 100%; height: 100%; aspect-ratio: auto; object-fit: cover; }
+@media (min-width: 560px) { .galerie { grid-template-columns: repeat(4, 1fr); } }
+.top .action-haut { color: #fff; width: 40px; height: 40px; }
+.top .action-haut[hidden] { display: none; }
+body.visio-ouverte { overflow: hidden; }
+#visio { position: fixed; inset: 0; z-index: 60; background: #0b0b0c; color: #fff; display: flex; flex-direction: column; }
+.visio-haut { display: flex; align-items: center; gap: .3rem; padding: calc(.4rem + var(--st)) .5rem .4rem .9rem; }
+.visio-haut .ic { color: #fff; width: 44px; height: 44px; }
+.visio-info { flex: 1; min-width: 0; line-height: 1.25; }
+.visio-info b { display: block; }
+.visio-info span { font-size: .82rem; color: #c9c9cf; }
+.visio-suppr { background: rgba(255,255,255,.12); color: #fff; border: 0; border-radius: 8px; padding: .4rem .7rem; font-size: .85rem; }
+.visio-image { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: .3rem; }
+.visio-image img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; background: #222; }
+.visio-texte { padding: .6rem 1rem calc(.8rem + var(--sb)); max-height: 25vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.visio-texte a { color: #fff; text-decoration: underline; }
+.visio-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 46px; height: 46px; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; }
+.visio-nav.prec { left: .4rem; }
+.visio-nav.suiv { right: .4rem; }
+.visio-nav:disabled { opacity: .25; }
 
 /* ---------- Équipes et bureau ---------- */
 ul.liste li { border-bottom: 1px solid var(--ligne); }

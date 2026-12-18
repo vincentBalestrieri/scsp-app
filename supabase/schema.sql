@@ -108,14 +108,26 @@ create table if not exists public.benevolat (
 );
 
 -- Messages des fils de discussion : 'general', 'bureau' ou l'id d'une catégorie.
+-- Un message porte un texte, une photo (chemin dans le stockage « photos »), ou les deux.
 create table if not exists public.messages (
   id bigint generated always as identity primary key,
   fil text not null,
   user_id uuid not null default auth.uid () references public.profils (id) on delete cascade,
-  texte text not null check (char_length(texte) between 1 and 2000),
+  texte text not null default '',
+  photo text,
   cree_le timestamptz not null default now()
 );
+alter table public.messages add column if not exists photo text;
+alter table public.messages alter column texte set default '';
+alter table public.messages drop constraint if exists messages_texte_check;
+alter table public.messages drop constraint if exists messages_contenu;
+alter table public.messages add constraint messages_contenu check (
+  char_length(texte) <= 2000 and (char_length(texte) >= 1 or photo is not null));
+alter table public.messages drop constraint if exists messages_photo_format;
+alter table public.messages add constraint messages_photo_format check (
+  photo is null or photo ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}_[0-9]{1,5}x[0-9]{1,5}\.jpg$');
 create index if not exists messages_fil on public.messages (fil, cree_le desc);
+create index if not exists messages_photo on public.messages (photo) where photo is not null;
 
 -- Entraînements : une ligne par séance. Les séances programmées ensemble (chaque semaine…)
 -- partagent le même numéro de série, pour les modifier ou les supprimer d'un coup.
@@ -196,6 +208,12 @@ language sql stable security definer set search_path = public as $$
     f = 'general'
     or public.est_dirigeant ()
     or (f <> 'bureau' and public.dans_categorie (f)));
+$$;
+
+-- Une photo du stockage est visible par ceux qui lisent la discussion où elle a été envoyée.
+create or replace function public.peut_voir_photo (chemin text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.messages m where m.photo = chemin and public.peut_lire_fil (m.fil));
 $$;
 
 -- Le compte connecté est-il parent (responsable) de ce joueur ?
@@ -527,7 +545,8 @@ create policy messages_lire on public.messages for select to authenticated
   using (public.peut_lire_fil (fil));
 drop policy if exists messages_ecrire on public.messages;
 create policy messages_ecrire on public.messages for insert to authenticated
-  with check (user_id = auth.uid () and public.peut_lire_fil (fil));
+  with check (user_id = auth.uid () and public.peut_lire_fil (fil)
+              and (photo is null or split_part(photo, '/', 1) = auth.uid ()::text));
 drop policy if exists messages_supprimer on public.messages;
 create policy messages_supprimer on public.messages for delete to authenticated
   using (user_id = auth.uid () or public.est_dirigeant ());
@@ -553,6 +572,23 @@ create policy presences_repondre on public.presences for all to authenticated
          or public.est_responsable (joueur_id) or public.est_moi (joueur_id))
   with check (public.est_dirigeant () or public.est_coach (public.cat_entrainement (entrainement_id))
          or public.est_responsable (joueur_id) or public.est_moi (joueur_id));
+
+-- Photos des discussions : stockage privé « photos ». Chacun dépose dans son dossier (<id du compte>/…) ;
+-- une photo se voit seulement dans la discussion où elle a été envoyée. L'auteur ou un dirigeant la supprime.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('photos', 'photos', false, 3145728, array['image/jpeg'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+drop policy if exists photos_lire on storage.objects;
+create policy photos_lire on storage.objects for select to authenticated
+  using (bucket_id = 'photos' and ((storage.foldername (name))[1] = auth.uid ()::text
+         or public.est_dirigeant () or public.peut_voir_photo (name)));
+drop policy if exists photos_deposer on storage.objects;
+create policy photos_deposer on storage.objects for insert to authenticated
+  with check (bucket_id = 'photos' and (storage.foldername (name))[1] = auth.uid ()::text and public.est_valide ());
+drop policy if exists photos_supprimer on storage.objects;
+create policy photos_supprimer on storage.objects for delete to authenticated
+  using (bucket_id = 'photos' and ((storage.foldername (name))[1] = auth.uid ()::text or public.est_dirigeant ()));
 
 -- Les fonctions utilisées par les règles doivent pouvoir être appelées par les membres connectés.
 grant execute on all functions in schema public to authenticated;

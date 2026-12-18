@@ -66,6 +66,12 @@
     team: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M16 14.3c2.9.3 5 2.6 5 5.7"/></svg>',
     desk: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5h6v2M3 13h18"/></svg>',
     send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg>',
+    photo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+    galerie: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9.5" r="1.8"/><path d="M3 17l5-5 4 4 3-3 6 6"/></svg>',
+    fermer: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    prec: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
+    suiv: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
+    dl: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>',
   };
 
   let toastTimer;
@@ -147,6 +153,7 @@
     session: null, me: null, started: false,
     cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [], entr: [], pres: [],
     msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(),
+    photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     comptes: null, bureauFiltre: '', importPlan: null,
     cal: { mode: 'avenir', filtre: null, type: 'tout' }, eqCat: null,
     authMode: 'login', recovery: false,
@@ -327,12 +334,15 @@
   };
   const reload = (...noms) => Promise.all(noms.map((n) => LOAD[n]()));
 
+  const COLS_MSG = 'id,fil,user_id,texte,photo,cree_le';
+
   async function loadAll() {
     await reload(...Object.keys(LOAD));
-    const rows = await q(sb.from('messages').select('id,fil,user_id,texte,cree_le').order('id', { ascending: false }).limit(300));
+    const rows = await q(sb.from('messages').select(COLS_MSG).order('id', { ascending: false }).limit(300));
     initNonLus(rows);
     S.msgs = {};
     S.plus = {};
+    S.galerie = {};
     S.loadedAt = Date.now();
   }
 
@@ -379,6 +389,10 @@
     const regarde = filOuvert() === m.fil && !document.hidden;
     if (regarde || m.user_id === S.me.id) marquerLu(m.fil);
     else if (direct) { S.unread[m.fil] = (S.unread[m.fil] || 0) + 1; majPastilles(); }
+    if (m.photo && S.galerie[m.fil] && !S.galerie[m.fil].liste.some((x) => x.id === m.id)) {
+      S.galerie[m.fil].liste.unshift(m);
+      if (route().nom === 'photos' && route().a === m.fil) planifierRendu();
+    }
     if (filOuvert() === m.fil) majFil(m.user_id === S.me.id);
     else if (route().nom === 'discussions') planifierRendu();
   }
@@ -392,12 +406,13 @@
       }
     }
     for (const f of Object.keys(S.last)) if (S.last[f] && S.last[f].id === id && !S.msgs[f]) delete S.last[f];
-    if (route().nom === 'discussions') planifierRendu();
+    for (const g of Object.values(S.galerie)) g.liste = g.liste.filter((m) => m.id !== id);
+    if (['discussions', 'photos'].includes(route().nom)) planifierRendu();
   }
 
   async function chargerFil(fil) {
     try {
-      const rows = await q(sb.from('messages').select('id,fil,user_id,texte,cree_le').eq('fil', fil).order('id', { ascending: false }).limit(50));
+      const rows = await q(sb.from('messages').select(COLS_MSG).eq('fil', fil).order('id', { ascending: false }).limit(50));
       rows.reverse();
       rows.forEach((m) => S.vus.add(m.id));
       S.msgs[fil] = rows;
@@ -412,13 +427,13 @@
     const liste = S.msgs[fil];
     if (!liste || !liste.length) return;
     await run(el, async () => {
-      const rows = await q(sb.from('messages').select('id,fil,user_id,texte,cree_le').eq('fil', fil).lt('id', liste[0].id).order('id', { ascending: false }).limit(50));
+      const rows = await q(sb.from('messages').select(COLS_MSG).eq('fil', fil).lt('id', liste[0].id).order('id', { ascending: false }).limit(50));
       rows.reverse().forEach((m) => S.vus.add(m.id));
       S.msgs[fil] = rows.concat(liste);
       S.plus[fil] = rows.length === 50;
       const boite = document.getElementById('fil');
       const h = document.documentElement.scrollHeight;
-      if (boite) boite.innerHTML = filHtml(fil);
+      if (boite) { boite.innerHTML = filHtml(fil); remplirPhotos(boite); }
       window.scrollTo(0, document.documentElement.scrollHeight - h);
     });
   }
@@ -546,8 +561,9 @@
     Object.assign(S, {
       session: null, me: null, started: false, cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [],
       joueurs: [], resp: [], entr: [], pres: [], msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(), comptes: null, importPlan: null,
-      cal: { mode: 'avenir', filtre: null, type: 'tout' },
+      cal: { mode: 'avenir', filtre: null, type: 'tout' }, photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     });
+    fermerPhoto();
     try { if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch (e) { /* rien */ }
   }
 
@@ -643,6 +659,7 @@
     accueil: { onglet: 'accueil', vue: vueAccueil },
     discussions: { onglet: 'discussions', vue: vueDiscussions },
     fil: { onglet: 'discussions', retour: '#/discussions', vue: vueFil, chat: true },
+    photos: { onglet: 'discussions', retour: 'fil', vue: vuePhotos },
     calendrier: { onglet: 'calendrier', vue: vueCalendrier },
     seance: { onglet: 'calendrier', retour: '#/calendrier', vue: vueSeance },
     entrainement: { onglet: 'calendrier', retour: '#/calendrier', vue: vueFormSeance, form: true },
@@ -672,6 +689,7 @@
         <button class="ic back" data-act="retour" aria-label="Retour" hidden>${IC.back}</button>
         <img class="logo" src="icons/logo.png" alt="">
         <div class="titres"><div class="t1">SCSP</div><div class="t2" id="titre"></div></div>
+        <a class="ic action-haut" id="action-haut" hidden></a>
         <a class="moi" href="#/profil" aria-label="Mon profil" id="moi">${esc(initiales())}</a>
       </header>
       <main id="vue"></main>
@@ -694,12 +712,19 @@
     document.getElementById('titre').textContent = out.titre || '';
     const back = root.querySelector('.back');
     back.hidden = !def.retour;
-    back.dataset.href = def.retour === 'match' ? `#/match/${enc(r.a || '')}` : def.retour === 'seance' ? `#/seance/${enc(r.a || '')}` : def.retour || '';
+    back.dataset.href = def.retour === 'match' ? `#/match/${enc(r.a || '')}` : def.retour === 'seance' ? `#/seance/${enc(r.a || '')}`
+      : def.retour === 'fil' ? `#/fil/${enc(r.a || '')}` : def.retour || '';
+    const action = document.getElementById('action-haut');
+    action.hidden = !out.action;
+    if (out.action) { action.href = out.action.href; action.setAttribute('aria-label', out.action.label); action.title = out.action.label; action.innerHTML = out.action.icone; }
     document.body.classList.toggle('chat', !!def.chat);
     root.querySelectorAll('#onglets a').forEach((a) => a.classList.toggle('actif', a.dataset.onglet === def.onglet));
     document.getElementById('moi').textContent = initiales();
+    if (visio && visio.hash !== location.hash) fermerPhoto();
     vue.innerHTML = out.html;
     if (out.apres) out.apres(vue);
+    remplirPhotos(vue);
+    document.body.classList.toggle('envoi-photos', !!document.querySelector('#a-envoyer:not([hidden])'));
     majPastilles();
   }
 
@@ -835,7 +860,8 @@
     const lignes = fils().map((f) => {
       const last = S.last[f];
       const n = S.unread[f] || 0;
-      const apercu = last ? esc(`${last.user_id === S.me.id ? 'Vous' : prenomDe(last.user_id)} : ${last.texte.slice(0, 90)}`) : '<span class="discret">Aucun message</span>';
+      const contenu = last && last.photo ? `📷 Photo${last.texte ? ` · ${last.texte}` : ''}` : last ? last.texte : '';
+      const apercu = last ? esc(`${last.user_id === S.me.id ? 'Vous' : prenomDe(last.user_id)} : ${contenu.slice(0, 90)}`) : '<span class="discret">Aucun message</span>';
       return `<a class="fil-ligne" href="#/fil/${enc(f)}">
         <div class="fil-avatar${f === 'general' ? ' gen' : f === 'bureau' ? ' bur' : ''}">${esc(filAbrev(f))}</div>
         <div class="fil-corps"><div class="fil-nom">${esc(filNom(f))}${badgeVeille(f)}</div><div class="fil-dernier">${apercu}</div></div>
@@ -844,7 +870,7 @@
     return {
       titre: 'Discussions',
       html: `<section class="carte liste-fils">${lignes}</section>
-        <p class="discret centre">Chaque catégorie a sa discussion : seuls ses joueurs, parents et coachs (et les dirigeants) la voient.</p>`,
+        <p class="discret centre">Chaque catégorie a sa discussion : seuls ses joueurs, parents et coachs (et les dirigeants) la voient, photos comprises.</p>`,
     };
   }
 
@@ -852,12 +878,18 @@
     const fil = r.a;
     if (!fils().includes(fil)) return { titre: 'Discussion', html: "<div class=\"vide\">Vous n'avez pas accès à cette discussion.</div>" };
     if (!S.msgs[fil]) chargerFil(fil);
+    if (S.envoi.fil !== fil) S.envoi = { fil, liste: [] };
     return {
       titre: filNom(fil),
+      action: { href: `#/photos/${enc(fil)}`, label: 'Photos de la discussion', icone: IC.galerie },
       html: `<div class="fil" id="fil" data-fil="${esc(fil)}">${S.msgs[fil] ? filHtml(fil) : '<div class="vide">Chargement…</div>'}</div>
         <form class="saisie" data-form="message" autocomplete="off">
-          <textarea name="texte" rows="1" maxlength="2000" placeholder="Votre message…" aria-label="Votre message" required></textarea>
-          <button class="ic envoyer" aria-label="Envoyer">${IC.send}</button>
+          <div class="a-envoyer" id="a-envoyer"${S.envoi.liste.length ? '' : ' hidden'}>${aEnvoyerHtml()}</div>
+          <div class="saisie-ligne">
+            <label class="ic joindre" title="Ajouter des photos">${IC.photo}<input type="file" accept="image/*" multiple data-change="photo-choisie" aria-label="Ajouter des photos"></label>
+            <textarea name="texte" rows="1" maxlength="2000" placeholder="Votre message…" aria-label="Votre message"></textarea>
+            <button class="ic envoyer" aria-label="Envoyer">${IC.send}</button>
+          </div>
         </form>`,
       apres: () => { window.scrollTo(0, document.documentElement.scrollHeight); if (S.msgs[fil]) marquerLu(fil); },
     };
@@ -873,9 +905,10 @@
       if (j !== jour) { jour = j; h += `<div class="sep-jour">${esc(jourLong(j))}</div>`; }
       const moi = m.user_id === S.me.id;
       const peut = moi || isDir();
-      h += `<div class="bulle${moi ? ' moi' : ''}"${peut ? ' data-act="bulle"' : ''}>
+      h += `<div class="bulle${moi ? ' moi' : ''}${m.photo ? ' a-photo' : ''}"${peut ? ' data-act="bulle"' : ''}>
         ${moi ? '' : `<div class="auteur">${esc(nomDe(m.user_id))}</div>`}
-        <div class="texte">${linkify(esc(m.texte))}</div>
+        ${m.photo ? vignetteHtml(m, 'bulle-photo') : ''}
+        ${m.texte ? `<div class="texte">${linkify(esc(m.texte))}</div>` : ''}
         <div class="heure">${heureIso(m.cree_le)}</div>
         ${peut ? `<button class="suppr" data-act="suppr-msg" data-id="${m.id}">Supprimer</button>` : ''}</div>`;
     }
@@ -887,7 +920,170 @@
     if (!boite) return;
     const enBas = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 140;
     boite.innerHTML = filHtml(boite.dataset.fil);
+    remplirPhotos(boite);
     if (versLeBas || enBas) window.scrollTo(0, document.documentElement.scrollHeight);
+  }
+
+  /* ---------- Photos des discussions ----------
+     Rangées dans le stockage « photos » de Supabase, au nom de leur auteur : <id du compte>/<uuid>_<largeur>x<hauteur>.jpg.
+     Seuls les membres de la discussion où une photo a été envoyée peuvent l'afficher (règles dans schema.sql). */
+  const MAX_PHOTOS = 6;
+  const dimsPhoto = (chemin) => { const r = /_(\d+)x(\d+)\.jpg$/.exec(chemin || ''); return r ? [Number(r[1]), Number(r[2])] : [4, 3]; };
+  function vignetteHtml(m, classe) {
+    const [w, h] = dimsPhoto(m.photo);
+    const c = S.photos[m.photo];
+    return `<button type="button" class="${classe}" data-act="voir-photo" data-photo="${esc(m.photo)}" data-id="${m.id}" aria-label="Voir la photo">
+      <img alt="Photo de ${esc(prenomDe(m.user_id))}" width="${w}" height="${h}" data-photo="${esc(m.photo)}"${c ? ` src="${esc(c.url)}"` : ''}></button>`;
+  }
+  // Adresses temporaires (1 heure) des photos affichées, demandées par paquets.
+  async function urlsPhotos(chemins) {
+    const now = Date.now();
+    const manque = [...new Set(chemins)].filter((c) => c && !(S.photos[c] && S.photos[c].exp > now + 60000));
+    for (let i = 0; i < manque.length; i += 100) {
+      const lot = manque.slice(i, i + 100);
+      const data = await q(sb.storage.from('photos').createSignedUrls(lot, 3600));
+      for (const d of data || []) if (d && d.signedUrl && !d.error) S.photos[d.path] = { url: d.signedUrl, exp: now + 3500000 };
+    }
+  }
+  async function remplirPhotos(boite) {
+    if (!boite) return;
+    const imgs = [...boite.querySelectorAll('img[data-photo]:not([src])')];
+    if (!imgs.length) return;
+    try { await urlsPhotos(imgs.map((i) => i.dataset.photo)); } catch (e) { /* elles resteront grises */ }
+    for (const img of imgs) {
+      const c = S.photos[img.dataset.photo];
+      if (c) img.src = c.url; else img.closest('button').classList.add('indispo');
+    }
+  }
+
+  // Réduit une photo à 1600 px de côté au plus, en JPEG : légère à envoyer et à stocker.
+  async function reduirePhoto(fichier) {
+    let src;
+    try {
+      src = await createImageBitmap(fichier, { imageOrientation: 'from-image' });
+    } catch (e) {
+      src = await new Promise((ok, ko) => {
+        const img = new Image();
+        img.onload = () => ok(img);
+        img.onerror = () => ko(new Error(`« ${fichier.name} » n'a pas pu être lue : choisissez une photo JPEG ou PNG.`));
+        img.src = URL.createObjectURL(fichier);
+      });
+    }
+    const w0 = src.width || src.naturalWidth, h0 = src.height || src.naturalHeight;
+    if (!w0 || !h0) throw new Error(`« ${fichier.name} » n'a pas pu être lue.`);
+    const k = Math.min(1, 1600 / Math.max(w0, h0));
+    const w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
+    const toile = document.createElement('canvas');
+    toile.width = w; toile.height = h;
+    const ctx = toile.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(src, 0, 0, w, h);
+    if (src.close) src.close();
+    const blob = await new Promise((ok) => toile.toBlob(ok, 'image/jpeg', 0.82));
+    if (!blob) throw new Error(`« ${fichier.name} » n'a pas pu être préparée.`);
+    const url = await new Promise((ok) => { const l = new FileReader(); l.onload = () => ok(l.result); l.readAsDataURL(blob); });
+    return { blob, w, h, url };
+  }
+  function aEnvoyerHtml() {
+    return S.envoi.liste.map((p, i) => `<div class="a-env"><img src="${esc(p.url)}" alt="Photo ${i + 1} à envoyer">
+      <button type="button" class="retirer" data-act="retirer-photo" data-i="${i}" aria-label="Retirer cette photo">${IC.fermer}</button></div>`).join('')
+      + (S.envoi.liste.length ? `<span class="discret">${pluriel(S.envoi.liste.length, 'photo')} : ajoutez un mot si vous voulez, puis envoyez.</span>` : '');
+  }
+  function majAEnvoyer() {
+    const box = document.getElementById('a-envoyer');
+    if (!box) return;
+    box.innerHTML = aEnvoyerHtml();
+    box.hidden = !S.envoi.liste.length;
+    document.body.classList.toggle('envoi-photos', !box.hidden);
+  }
+
+  // Galerie : toutes les photos d'une discussion.
+  async function chargerGalerie(fil, el) {
+    const g = S.galerie[fil];
+    const avant = g && g.liste.length ? g.liste[g.liste.length - 1].id : null;
+    await run(el, async () => {
+      let req = sb.from('messages').select(COLS_MSG).eq('fil', fil).not('photo', 'is', null);
+      if (avant) req = req.lt('id', avant);
+      const rows = await q(req.order('id', { ascending: false }).limit(60));
+      S.galerie[fil] = { liste: (avant ? g.liste : []).concat(rows), plus: rows.length === 60, charge: true };
+      if (route().nom === 'photos' && route().a === fil) rendu();
+    });
+  }
+  function vuePhotos(r) {
+    const fil = r.a;
+    if (!fils().includes(fil)) return { titre: 'Photos', html: "<div class=\"vide\">Vous n'avez pas accès à ces photos.</div>" };
+    const g = S.galerie[fil];
+    if (!g) { S.galerie[fil] = { liste: [], plus: false, charge: false }; chargerGalerie(fil); }
+    let h = `<p class="discret">Photos envoyées dans la discussion ${esc(filNom(fil))}. Seuls ses membres les voient.</p>`;
+    if (!g || !g.charge) h += '<div class="vide">Chargement…</div>';
+    else if (!g.liste.length) h += `<div class="vide">Aucune photo pour l'instant.<br><a href="#/fil/${enc(fil)}">Envoyer la première depuis la discussion</a> avec le bouton 📷.</div>`;
+    else {
+      h += `<div class="galerie">${g.liste.map((m) => vignetteHtml(m, 'g-photo')).join('')}</div>`;
+      if (g.plus) h += `<button class="lien plus" data-act="galerie-plus" data-fil="${esc(fil)}">Voir les photos plus anciennes</button>`;
+    }
+    return { titre: `Photos · ${filNom(fil)}`, html: h };
+  }
+
+  // Visionneuse plein écran, avec photo précédente / suivante dans la page.
+  let visio = null;
+  function messageDePhoto(chemin) {
+    for (const l of [...Object.values(S.msgs), ...Object.values(S.galerie).map((g) => g.liste)]) {
+      const m = l.find((x) => x.photo === chemin);
+      if (m) return m;
+    }
+    return null;
+  }
+  const messageParId = (id) => [...Object.values(S.msgs), ...Object.values(S.galerie).map((g) => g.liste)].flat().find((x) => x.id === id) || null;
+  function ouvrirPhoto(chemin) {
+    const liste = [...document.querySelectorAll('#vue [data-act="voir-photo"]')].map((b) => b.dataset.photo);
+    visio = { liste, i: Math.max(0, liste.indexOf(chemin)), hash: location.hash };
+    let box = document.getElementById('visio');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'visio';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', 'Photo');
+      document.body.appendChild(box);
+    }
+    afficherPhoto();
+  }
+  async function afficherPhoto() {
+    const box = document.getElementById('visio');
+    if (!box || !visio) return;
+    const chemin = visio.liste[visio.i];
+    const m = messageDePhoto(chemin);
+    const [w, h] = dimsPhoto(chemin);
+    const n = visio.liste.length;
+    const c = S.photos[chemin];
+    box.innerHTML = `<div class="visio-haut">
+        <div class="visio-info">${m ? `<b>${esc(nomDe(m.user_id))}</b><span>${esc(jourLong(dateStr(new Date(m.cree_le))))} à ${heureIso(m.cree_le)}${n > 1 ? ` · ${visio.i + 1}/${n}` : ''}</span>` : ''}</div>
+        ${m && (m.user_id === S.me.id || isDir()) ? `<button class="visio-suppr" data-act="suppr-msg" data-id="${m.id}">Supprimer</button>` : ''}
+        <button class="ic" data-act="visio-dl" aria-label="Enregistrer la photo">${IC.dl}</button>
+        <button class="ic" data-act="visio-fermer" aria-label="Fermer">${IC.fermer}</button>
+      </div>
+      <div class="visio-image" data-act="visio-fond"><img alt="Photo" width="${w}" height="${h}" data-photo="${esc(chemin)}"${c ? ` src="${esc(c.url)}"` : ''}></div>
+      ${m && m.texte ? `<div class="visio-texte">${linkify(esc(m.texte))}</div>` : ''}
+      ${n > 1 ? `<button class="ic visio-nav prec" data-act="visio-prec" aria-label="Photo précédente"${visio.i ? '' : ' disabled'}>${IC.prec}</button>
+        <button class="ic visio-nav suiv" data-act="visio-suiv" aria-label="Photo suivante"${visio.i < n - 1 ? '' : ' disabled'}>${IC.suiv}</button>` : ''}`;
+    document.body.classList.add('visio-ouverte');
+    remplirPhotos(box);
+    const fermerBtn = box.querySelector('[data-act="visio-fermer"]');
+    if (fermerBtn) fermerBtn.focus();
+  }
+  function fermerPhoto() {
+    visio = null;
+    const box = document.getElementById('visio');
+    if (box) box.remove();
+    document.body.classList.remove('visio-ouverte');
+  }
+  function photoVoisine(sens) {
+    if (!visio) return;
+    const i = visio.i + sens;
+    if (i < 0 || i >= visio.liste.length) return;
+    visio.i = i;
+    afficherPhoto();
   }
 
   /* ---------- Calendrier ---------- */
@@ -1574,9 +1770,40 @@
     'plus-anciens': (el) => chargerAnciens(el.dataset.fil, el),
     bulle: (el) => el.classList.toggle('sel'),
     'suppr-msg': (el) => {
-      if (!window.confirm('Supprimer ce message ?')) return;
-      run(el, async () => { await q(sb.from('messages').delete().eq('id', el.dataset.id)); retirerMessage(Number(el.dataset.id)); });
+      const id = Number(el.dataset.id);
+      const m = messageParId(id);
+      if (!window.confirm(m && m.photo ? 'Supprimer ce message et sa photo ?' : 'Supprimer ce message ?')) return;
+      run(el, async () => {
+        // La photo d'abord : une fois le message supprimé, le stockage ne la rattache plus à la discussion.
+        if (m && m.photo) { try { await q(sb.storage.from('photos').remove([m.photo])); } catch (e) { /* le message part quand même */ } }
+        await q(sb.from('messages').delete().eq('id', id));
+        retirerMessage(id);
+        if (visio) fermerPhoto();
+      });
     },
+    'voir-photo': (el) => ouvrirPhoto(el.dataset.photo),
+    'visio-fermer': () => fermerPhoto(),
+    'visio-fond': (el, e) => { if (e.target === el) fermerPhoto(); },
+    'visio-prec': () => photoVoisine(-1),
+    'visio-suiv': () => photoVoisine(1),
+    'visio-dl': (el) => run(el, async () => {
+      const chemin = visio && visio.liste[visio.i];
+      if (!chemin) return;
+      const nom = `scsp-${chemin.split('/').pop().slice(0, 8)}.jpg`;
+      const d = await q(sb.storage.from('photos').createSignedUrl(chemin, 300, { download: nom }));
+      const a = document.createElement('a');
+      a.href = d.signedUrl;
+      a.download = nom;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }),
+    'retirer-photo': (el) => {
+      S.envoi.liste.splice(Number(el.dataset.i), 1);
+      majAEnvoyer();
+    },
+    'galerie-plus': (el) => chargerGalerie(el.dataset.fil, el),
     valider: (el) => run(el, async () => {
       await q(sb.rpc('gerer_compte', { cible: el.dataset.id, nouveau_statut: 'valide', nouveau_role: null }));
       await Promise.all([chargerComptes(true), reload('profils')]);
@@ -1709,13 +1936,36 @@
       const boite = document.getElementById('fil');
       const ta = f.elements.texte;
       const texte = ta.value.trim();
-      if (!boite || !texte) return;
+      const fil = boite && boite.dataset.fil;
+      const photos = S.envoi.fil === fil ? S.envoi.liste.slice() : [];
+      if (!boite || (!texte && !photos.length)) return;
       busy(f, async () => {
-        const m = await q(sb.from('messages').insert({ fil: boite.dataset.fil, texte }).select('id,fil,user_id,texte,cree_le').single());
-        ta.value = '';
-        hauteurAuto(ta);
-        ajouterMessage(m, false);
-        ta.focus();
+        if (!photos.length) {
+          const m = await q(sb.from('messages').insert({ fil, texte }).select(COLS_MSG).single());
+          ta.value = '';
+          hauteurAuto(ta);
+          ajouterMessage(m, false);
+          ta.focus();
+          return;
+        }
+        if (photos.length > 1) toast(`Envoi de ${photos.length} photos…`);
+        // Une photo par message ; le texte accompagne la première.
+        for (const [i, p] of photos.entries()) {
+          const chemin = `${S.me.id}/${uuid()}_${p.w}x${p.h}.jpg`;
+          await q(sb.storage.from('photos').upload(chemin, p.blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false }));
+          let m;
+          try {
+            m = await q(sb.from('messages').insert({ fil, texte: i === 0 ? texte : '', photo: chemin }).select(COLS_MSG).single());
+          } catch (e) {
+            sb.storage.from('photos').remove([chemin]).catch(() => {});
+            throw e;
+          }
+          S.photos[chemin] = { url: p.url, exp: Infinity };
+          S.envoi.liste = S.envoi.liste.filter((x) => x !== p);
+          if (i === 0) { ta.value = ''; hauteurAuto(ta); }
+          majAEnvoyer();
+          ajouterMessage(m, false);
+        }
       });
     },
     convoquer: (f) => {
@@ -1877,6 +2127,24 @@
 
   const CHG = {
     'cal-filtre': (el) => { S.cal.filtre = el.value; rendu(); },
+    'photo-choisie': async (el) => {
+      const fichiers = [...(el.files || [])];
+      el.value = '';
+      const fil = filOuvert();
+      if (!fichiers.length || !fil) return;
+      const place = MAX_PHOTOS - S.envoi.liste.length;
+      if (fichiers.length > place) toast(`${MAX_PHOTOS} photos au plus par envoi.`, 'err');
+      for (const f of fichiers.slice(0, Math.max(0, place))) {
+        try {
+          const p = await reduirePhoto(f);
+          if (S.envoi.fil !== fil) return;
+          S.envoi.liste.push(p);
+          majAEnvoyer();
+        } catch (e) {
+          toast(errMsg(e), 'err');
+        }
+      }
+    },
     'import-fichier': (el) => {
       const fichier = el.files && el.files[0];
       if (!fichier) return;
@@ -1928,6 +2196,11 @@
     }
   });
   document.addEventListener('keydown', (e) => {
+    if (visio) {
+      if (e.key === 'Escape') { fermerPhoto(); return; }
+      if (e.key === 'ArrowLeft') { photoVoisine(-1); return; }
+      if (e.key === 'ArrowRight') { photoVoisine(1); return; }
+    }
     const t = e.target;
     if (e.key === 'Enter' && !e.shiftKey && t.matches && t.matches('.saisie textarea') && !window.matchMedia('(pointer: coarse)').matches) {
       e.preventDefault();
