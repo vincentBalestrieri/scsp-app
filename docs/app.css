@@ -48,7 +48,21 @@ p { margin: 0 0 .6rem; }
 p:last-child { margin-bottom: 0; }
 
 /* ---------- Écrans de connexion ---------- */
-body.auth { background: radial-gradient(circle at 50% -10%, #3a0a12 0%, var(--noir) 60%); min-height: 100vh; }
+body.auth { background: var(--noir); min-height: 100vh; }
+/* Photo du stade de la Moutte en fond, assombrie aux couleurs du club */
+body.auth::before {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(15, 15, 16, .50) 0%, rgba(45, 7, 14, .66) 30%, rgba(15, 15, 16, .93) 52%, var(--noir) 62%),
+    url('images/stade.jpg') 47% 0 / auto 62vh no-repeat;
+}
+@media (min-aspect-ratio: 4/5) {
+  body.auth::before {
+    background:
+      linear-gradient(180deg, rgba(15, 15, 16, .62) 0%, rgba(45, 7, 14, .80) 45%, rgba(15, 15, 16, .96) 85%),
+      url('images/stade.jpg') 45% 40% / cover no-repeat;
+  }
+}
 .splash { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; gap: 1rem; }
 .splash img { width: 90px; }
 .auth-page { max-width: 440px; margin: 0 auto; padding: calc(1.5rem + var(--st)) 1rem calc(2rem + var(--sb)); }
@@ -164,7 +178,11 @@ textarea { resize: vertical; }
 .segment button.on { background: #fff; color: var(--texte); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 
 /* ---------- Accueil ---------- */
-.bonjour { background: linear-gradient(135deg, var(--noir) 0%, #3b0911 100%); color: #fff; border-radius: var(--r); padding: 1.1rem 1rem; margin-bottom: .8rem; }
+.bonjour {
+  background:
+    linear-gradient(100deg, rgba(15, 15, 16, .93) 0%, rgba(50, 8, 15, .82) 50%, rgba(59, 9, 17, .50) 100%),
+    url('images/stade.jpg') 50% 42% / cover no-repeat, #3b0911;
+  color: #fff; border-radius: var(--r); padding: 1.1rem 1rem; margin-bottom: .8rem; }
 .bonjour h2 { font-family: var(--titre); font-weight: 400; font-size: 1.9rem; letter-spacing: .03em; line-height: 1; margin-bottom: .3rem; }
 .bonjour p { color: #d6d6dc; font-size: .92rem; }
 .installer { display: flex; gap: .6rem; align-items: center; }
