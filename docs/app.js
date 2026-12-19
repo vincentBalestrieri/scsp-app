@@ -245,6 +245,10 @@
     const ordre = new Map(S.cats.map((c) => [c.id, c.ordre]));
     const vu = new Map();
     for (const m of S.matchs) if (m.equipe && m.type !== 'Événement' && !vu.has(m.equipe)) vu.set(m.equipe, ordre.get(m.categorie) || 99);
+    // Une catégorie active sans match (ex. Foot Baby) compte comme une équipe, pour la retrouver dans les filtres et les formulaires.
+    for (const c of S.cats) {
+      if (!c.en_veille && !vu.has(c.id) && !S.matchs.some((m) => m.categorie === c.id && m.equipe && m.type !== 'Événement')) vu.set(c.id, c.ordre);
+    }
     return [...vu.entries()].sort((a, b) => a[1] - b[1] || fr(a[0], b[0])).map((x) => x[0]);
   }
   function texteConvocation(m) {
@@ -1107,7 +1111,7 @@
       matchs = matchs.filter((m) => m.categorie === cat);
       seances = seances.filter((e) => e.categorie === cat);
     } else if (c.filtre !== 'tout') {
-      const cat = (S.matchs.find((m) => m.equipe === c.filtre) || {}).categorie;
+      const cat = (S.matchs.find((m) => m.equipe === c.filtre) || {}).categorie || (S.cats.some((x) => x.id === c.filtre) ? c.filtre : null);
       matchs = matchs.filter((m) => m.equipe === c.filtre);
       seances = seances.filter((e) => e.categorie === cat);
     }
@@ -1253,7 +1257,7 @@
       const milieu = scoreHtml(m) || '<span class="vs">VS</span>';
       h += `<div class="em-affiche">${m.domicile ? nous + milieu + eux : eux + milieu + nous}</div>`;
     } else {
-      h += `<div class="em-affiche petit">${esc(m.type === 'Événement' ? m.equipe : adversaireTexte(m))}</div>`;
+      h += `<div class="em-affiche petit">${esc(adversaireTexte(m))}</div>`;
     }
     h += `<div class="em-date">${esc(jourLong(m.jour))}${m.heure ? ` · ${hm(m.heure)}` : ''}</div>`;
     if (m.rdv) h += `<div class="em-rdv">Rendez-vous à ${hm(m.rdv)}</div>`;
