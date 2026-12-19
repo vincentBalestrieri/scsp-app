@@ -161,6 +161,17 @@ create table if not exists public.presences (
   primary key (entrainement_id, joueur_id)
 );
 
+-- Idées et problèmes remontés par les membres (bulle 💡 de l'appli) : seuls les administrateurs les lisent.
+create table if not exists public.retours (
+  id bigint generated always as identity primary key,
+  user_id uuid default auth.uid () references public.profils (id) on delete set null,
+  type text not null check (type in ('idee', 'probleme')),
+  texte text not null check (char_length(texte) between 1 and 2000),
+  page text not null default '' check (char_length(page) <= 100),
+  traite boolean not null default false,
+  cree_le timestamptz not null default now()
+);
+
 -- ---------- Accès de l'API ----------
 -- Donné explicitement : le projet n'ouvre pas les nouvelles tables à l'API automatiquement.
 -- Ce que chacun peut voir ou modifier est ensuite limité par les règles (RLS) plus bas.
@@ -168,7 +179,7 @@ grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on
   public.categories, public.profils, public.adhesions, public.joueurs, public.responsables,
   public.matchs, public.convocations, public.benevolat, public.messages,
-  public.entrainements, public.presences
+  public.entrainements, public.presences, public.retours
   to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
@@ -484,6 +495,7 @@ alter table public.benevolat enable row level security;
 alter table public.messages enable row level security;
 alter table public.entrainements enable row level security;
 alter table public.presences enable row level security;
+alter table public.retours enable row level security;
 
 -- Catégories
 drop policy if exists categories_lire on public.categories;
@@ -630,6 +642,22 @@ create policy photos_supprimer on storage.objects for delete to authenticated
   using (bucket_id = 'photos' and ((storage.foldername (name))[1] = auth.uid ()::text or public.est_dirigeant ()));
 
 -- Les fonctions utilisées par les règles doivent pouvoir être appelées par les membres connectés.
+-- Idées et problèmes : chaque membre validé en envoie ; seuls les administrateurs les lisent, les traitent ou les suppriment.
+drop policy if exists retours_envoyer on public.retours;
+create policy retours_envoyer on public.retours for insert to authenticated
+  with check (public.est_valide () and user_id = auth.uid () and not traite);
+drop policy if exists retours_lire on public.retours;
+create policy retours_lire on public.retours for select to authenticated
+  using (public.est_admin ());
+drop policy if exists retours_traiter on public.retours;
+create policy retours_traiter on public.retours for update to authenticated
+  using (public.est_admin ()) with check (public.est_admin ());
+drop policy if exists retours_supprimer on public.retours;
+create policy retours_supprimer on public.retours for delete to authenticated
+  using (public.est_admin ());
+revoke update on public.retours from anon, authenticated;
+grant update (traite) on public.retours to authenticated;
+
 grant execute on all functions in schema public to authenticated;
 
 -- Rien pour les visiteurs non connectés.

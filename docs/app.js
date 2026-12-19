@@ -24,6 +24,7 @@
   const fLong = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   const fLongAn = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const fDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  const fDateHeure = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const jourCourt = (s) => fCourt.format(d8(s));
   const jourAbsolu = (s) => { const d = d8(s); return cap((d.getFullYear() === new Date().getFullYear() ? fLong : fLongAn).format(d)); };
   function jourLong(s) {
@@ -64,6 +65,7 @@
     chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg>',
     cal: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
     team: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M16 14.3c2.9.3 5 2.6 5 5.7"/></svg>',
+    idee: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/></svg>',
     desk: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5h6v2M3 13h18"/></svg>',
     send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg>',
     photo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
@@ -154,7 +156,7 @@
     cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [], entr: [], pres: [],
     msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(),
     photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
-    comptes: null, bureauFiltre: '', importPlan: null,
+    comptes: null, bureauFiltre: '', importPlan: null, retours: null, retoursVue: 'a-traiter', ideeDepuis: '',
     cal: { mode: 'avenir', filtre: null, type: 'tout' }, eqCat: null,
     authMode: 'login', recovery: false,
     channel: null, loadedAt: 0, pollTimer: null, pendingRender: false, nav: 0,
@@ -574,7 +576,7 @@
     clearInterval(S.pollTimer);
     Object.assign(S, {
       session: null, me: null, started: false, cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [],
-      joueurs: [], resp: [], entr: [], pres: [], msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(), comptes: null, importPlan: null,
+      joueurs: [], resp: [], entr: [], pres: [], msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(), comptes: null, importPlan: null, retours: null,
       cal: { mode: 'avenir', filtre: null, type: 'tout' }, photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     });
     fermerPhoto();
@@ -688,6 +690,8 @@
     compte: { onglet: 'bureau', retour: '#/bureau', vue: vueCompte, form: true },
     import: { onglet: 'bureau', retour: '#/bureau', vue: vueImport, form: true },
     profil: { onglet: '', retour: '#/accueil', vue: vueProfil, form: true },
+    idee: { onglet: '', retour: '#/accueil', vue: vueIdee, form: true },
+    retours: { onglet: 'bureau', retour: '#/bureau', vue: vueRetours },
   };
 
   function initiales() {
@@ -707,7 +711,8 @@
         <a class="moi" href="#/profil" aria-label="Mon profil" id="moi">${esc(initiales())}</a>
       </header>
       <main id="vue"></main>
-      <nav class="onglets" id="onglets">${onglets.map(([id, label, ic]) => `<a href="#/${id}" data-onglet="${id}">${ic}<span>${label}</span>${id === 'discussions' ? '<b class="pastille" id="pastille" hidden></b>' : ''}</a>`).join('')}</nav>`;
+      <nav class="onglets" id="onglets">${onglets.map(([id, label, ic]) => `<a href="#/${id}" data-onglet="${id}">${ic}<span>${label}</span>${id === 'discussions' ? '<b class="pastille" id="pastille" hidden></b>' : ''}</a>`).join('')}</nav>
+      <a class="bulle-idee" id="bulle-idee" href="#/idee" aria-label="Une idée ou un problème ? Écrivez aux administrateurs" title="Une idée ou un problème ?">${IC.idee}</a>`;
     majPastilles();
   }
 
@@ -732,6 +737,8 @@
     action.hidden = !out.action;
     if (out.action) { action.href = out.action.href; action.setAttribute('aria-label', out.action.label); action.title = out.action.label; action.innerHTML = out.action.icone; }
     document.body.classList.toggle('chat', !!def.chat);
+    const bulle = document.getElementById('bulle-idee');
+    if (bulle) bulle.hidden = !!(def.chat || def.form || r.nom === 'photos');
     root.querySelectorAll('#onglets a').forEach((a) => a.classList.toggle('actif', a.dataset.onglet === def.onglet));
     document.getElementById('moi').textContent = initiales();
     if (visio && visio.hash !== location.hash) fermerPhoto();
@@ -758,6 +765,8 @@
 
   window.addEventListener('hashchange', () => {
     S.nav += 1;
+    // La bulle 💡 note l'écran d'où part l'idée ou le problème (titre affiché avant de changer de page).
+    if (route().nom === 'idee') { const t = document.getElementById('titre'); S.ideeDepuis = t ? t.textContent.slice(0, 100) : ''; }
     S.pendingRender = false;
     rendu();
     window.scrollTo(0, 0);
@@ -1487,6 +1496,11 @@
     if (!S.comptes) { chargerComptes(false); return { titre: 'Bureau', html: '<div class="vide">Chargement…</div>' }; }
     const attente = S.comptes.filter((c) => c.statut === 'en_attente');
     let h = '';
+    if (isAdmin()) {
+      if (!S.retours) chargerRetours();
+      const n = (S.retours || []).filter((x) => !x.traite).length;
+      h += `<a class="carte retours-lien" href="#/retours"><span class="ri">${IC.idee}</span><span class="nom"><b>Idées et problèmes</b><small>${S.retours ? (n ? `${pluriel(n, 'message')} à traiter` : 'Rien de nouveau') : 'Chargement…'} · visibles des administrateurs seulement</small></span>${n ? `<b class="pastille-n">${n}</b>` : ''}</a>`;
+    }
     if (attente.length) {
       h += `<h3 class="titre-section">Comptes à valider (${attente.length})</h3>`;
       h += attente.map((c) => `<section class="carte attente-carte"><b>${esc(nomComplet(c))}</b><p class="discret">${esc(c.email)} · ${esc(fDate.format(new Date(c.cree_le)))}</p>
@@ -1504,6 +1518,48 @@
       <section class="carte"><input type="search" placeholder="Rechercher un nom ou un email" data-input="bureau-filtre" value="${esc(S.bureauFiltre)}" aria-label="Rechercher">
       <ul class="liste" id="liste-comptes">${listeComptesHtml()}</ul></section>`;
     return { titre: 'Bureau', html: h };
+  }
+
+  /* ---------- Idées et problèmes (bulle 💡) ---------- */
+  function vueIdee() {
+    const h = `<form class="carte" data-form="idee">
+      <p>Une idée pour l'appli ou le club, un problème rencontré ? Écrivez-le ici : <b>seuls les administrateurs le liront.</b></p>
+      <div class="champ"><span>C'est…</span><div class="radios"><label><input type="radio" name="type" value="idee" checked> Une idée</label><label><input type="radio" name="type" value="probleme"> Un problème</label></div></div>
+      <label class="champ"><span>Votre message</span><textarea name="texte" rows="6" required maxlength="2000" placeholder="Décrivez votre idée, ou ce qui ne marche pas et sur quel écran."></textarea></label>
+      ${S.ideeDepuis ? `<p class="discret">Envoyé depuis l'écran «&nbsp;${esc(S.ideeDepuis)}&nbsp;».</p>` : ''}
+      <button class="btn plein">Envoyer aux administrateurs</button></form>`;
+    return { titre: 'Une idée, un problème ?', html: h };
+  }
+
+  async function chargerRetours() {
+    if (S.chargeRetours) return;
+    S.chargeRetours = true;
+    try {
+      S.retours = await q(sb.from('retours').select('id,user_id,type,texte,page,traite,cree_le').order('cree_le', { ascending: false }));
+      planifierRendu();
+    } catch (e) {
+      toast(errMsg(e), 'err');
+    } finally {
+      S.chargeRetours = false;
+    }
+  }
+
+  function vueRetours() {
+    if (!isAdmin()) return { titre: 'Idées et problèmes', html: '<div class="vide">Réservé aux administrateurs.</div>' };
+    if (!S.retours) { chargerRetours(); return { titre: 'Idées et problèmes', html: '<div class="vide">Chargement…</div>' }; }
+    const traites = S.retoursVue === 'traites';
+    const liste = S.retours.filter((x) => !!x.traite === traites);
+    const nA = S.retours.filter((x) => !x.traite).length;
+    let h = `<div class="segment"><button class="${traites ? '' : 'on'}" data-act="retours-vue" data-vue="a-traiter">À traiter (${nA})</button><button class="${traites ? 'on' : ''}" data-act="retours-vue" data-vue="traites">Traités (${S.retours.length - nA})</button></div>`;
+    h += '<p class="discret">Envoyés par les membres avec la bulle 💡. Seuls les administrateurs les voient.</p>';
+    h += liste.map((x) => `<section class="carte retour-carte ${x.type}">
+        <div class="retour-tete"><span class="badge ${x.type === 'probleme' ? 'dom' : 'gris'}">${x.type === 'probleme' ? 'Problème' : 'Idée'}</span>
+        <span class="discret">${x.user_id ? `<a href="#/compte/${x.user_id}">${esc(nomDe(x.user_id))}</a>` : 'Ancien membre'} · ${esc(fDateHeure.format(new Date(x.cree_le)))}${x.page ? ` · écran «&nbsp;${esc(x.page)}&nbsp;»` : ''}</span></div>
+        <p class="retour-texte">${linkify(esc(x.texte))}</p>
+        <div class="boutons"><button class="btn petit${traites ? ' sec' : ''}" data-act="retour-traite" data-id="${x.id}" data-val="${traites ? '' : '1'}">${traites ? 'Remettre à traiter' : 'Marquer comme traité'}</button>
+        <button class="btn petit danger" data-act="retour-suppr" data-id="${x.id}">Supprimer</button></div></section>`).join('')
+      || `<div class="vide">${traites ? 'Aucun message traité.' : 'Rien à traiter pour le moment.'}</div>`;
+    return { titre: 'Idées et problèmes', html: h };
   }
 
   function listeComptesHtml() {
@@ -1742,6 +1798,22 @@
         location.hash = '#/calendrier';
       });
     },
+    'retours-vue': (el) => { S.retoursVue = el.dataset.vue; rendu(); },
+    'retour-traite': (el) => run(el, async () => {
+      const traite = el.dataset.val === '1';
+      await q(sb.from('retours').update({ traite }).eq('id', el.dataset.id));
+      const x = (S.retours || []).find((y) => String(y.id) === el.dataset.id);
+      if (x) x.traite = traite;
+      toast(traite ? 'Marqué comme traité' : 'Remis à traiter');
+      rendu();
+    }),
+    'retour-suppr': (el) => run(el, async () => {
+      if (!confirm('Supprimer ce message ?')) return;
+      await q(sb.from('retours').delete().eq('id', el.dataset.id));
+      S.retours = (S.retours || []).filter((y) => String(y.id) !== el.dataset.id);
+      toast('Supprimé');
+      rendu();
+    }),
     veille: (el) => run(el, async () => {
       const veille = el.dataset.val === '1';
       await q(sb.from('categories').update({ en_veille: veille }).eq('id', el.dataset.cat).select('id').single());
@@ -1927,6 +1999,17 @@
   };
 
   const FORM = {
+    idee: (f) => {
+      const texte = f.elements.texte.value.trim();
+      if (!texte) { toast('Écrivez votre message', 'err'); return; }
+      const type = f.elements.type.value === 'probleme' ? 'probleme' : 'idee';
+      busy(f, async () => {
+        await q(sb.from('retours').insert({ type, texte, page: S.ideeDepuis || '' }));
+        if (isAdmin()) S.retours = null;
+        toast('Merci ! C\'est transmis aux administrateurs.');
+        if (S.nav > 0 && history.length > 1) history.back(); else location.hash = '#/accueil';
+      });
+    },
     login: (f) => busy(f, async () => {
       await q(sb.auth.signInWithPassword({ email: f.elements.email.value.trim(), password: f.elements.mdp.value }));
     }),
