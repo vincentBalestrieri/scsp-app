@@ -787,19 +787,25 @@
     const t = today();
     const dans21 = addDays(t, 21);
     const cats = new Set(myCats());
-    let h = `<section class="bonjour avec-photo"><div class="bonjour-photo" role="img" aria-label="Le stade de la Moutte"></div>
-      <div class="bonjour-texte"><h2>Bonjour ${esc(S.me.prenom)} !</h2><p>${esc(rolesTexte(S.me.id) || "Bienvenue dans l'appli du club.")}</p></div></section>`;
+    // Convocations de mes enfants (ou de moi)
+    const ids = new Set(mesJoueurs().map((j) => j.id));
+    const toutesConvs = S.conv.filter((c) => ids.has(c.joueur_id))
+      .map((c) => ({ c, m: parId(S.matchs, c.match_id), j: parId(S.joueurs, c.joueur_id) }))
+      .filter((x) => x.m && x.j && x.m.jour >= t)
+      .sort((a, b) => cmpMatch(a.m, b.m));
+    // « Soir de match » : le prochain match qui me concerne, en grand sur la photo du stade
+    const pm = prochainMatch(t, cats, toutesConvs);
+    const roles = esc(rolesTexte(S.me.id) || "Bienvenue dans l'appli du club.");
+    let h = pm
+      ? `<section class="salut"><span class="salut-club">SCSP Football</span><h2>Bonjour ${esc(S.me.prenom)}</h2><p>${roles}</p></section>${blocProchainMatch(pm, toutesConvs.filter((x) => x.m.id === pm.id))}`
+      : `<section class="bonjour avec-photo"><div class="bonjour-photo" role="img" aria-label="Le stade de la Moutte"></div>
+      <div class="bonjour-texte"><h2>Bonjour ${esc(S.me.prenom)} !</h2><p>${roles}</p></div></section>`;
     h += banniereInstall();
     if (!isDir() && !estComm() && !cats.size) {
       h += `<section class="carte info"><p>Un dirigeant doit encore vous rattacher à une catégorie (joueur, parent ou coach). En attendant, vous avez la discussion Générale et le calendrier du club.</p></section>`;
     }
 
-    // Convocations de mes enfants (ou de moi)
-    const ids = new Set(mesJoueurs().map((j) => j.id));
-    const convs = S.conv.filter((c) => ids.has(c.joueur_id))
-      .map((c) => ({ c, m: parId(S.matchs, c.match_id), j: parId(S.joueurs, c.joueur_id) }))
-      .filter((x) => x.m && x.j && x.m.jour >= t)
-      .sort((a, b) => cmpMatch(a.m, b.m));
+    const convs = toutesConvs.filter((x) => !pm || x.m.id !== pm.id);
     if (convs.length) {
       h += '<h3 class="titre-section">Convocations</h3>';
       for (const { c, m, j } of convs) {
@@ -814,14 +820,14 @@
     const catsEntr = new Set([...mesJoueurs().map((j) => j.categorie), ...coachStrict()]);
     const seances = S.entr.filter((e) => catsEntr.has(e.categorie) && e.jour >= t && e.jour <= addDays(t, 7)).slice(0, 6);
     if (seances.length) {
-      h += `<h3 class="titre-section">Entraînements <a class="lien" href="#/calendrier">Agenda</a></h3>
-        <section class="carte liste-matchs">${seances.map((e) => ligneSeance(e, true)).join('')}</section>`;
+      h += `<h3 class="titre-section">Cette semaine <a class="lien" href="#/calendrier">Agenda</a></h3>
+        <section class="semaine" aria-label="Entraînements des 7 prochains jours">${seances.map(carteSeance).join('')}</section>`;
     }
 
     // Coachs : matchs à convoquer dans les 10 jours
     const mesCoach = new Set(coachStrict());
     if (mesCoach.size) {
-      const aConvoquer = S.matchs.filter((m) => m.categorie && mesCoach.has(m.categorie) && m.jour >= t && m.jour <= addDays(t, 10));
+      const aConvoquer = S.matchs.filter((m) => m.categorie && mesCoach.has(m.categorie) && m.jour >= t && m.jour <= addDays(t, 10) && (!pm || m.id !== pm.id));
       if (aConvoquer.length) {
         h += '<h3 class="titre-section">Mes équipes</h3><section class="carte">';
         for (const m of aConvoquer) {
@@ -870,6 +876,58 @@
     }
     h += carteLiensClub();
     return { titre: 'Accueil', html: h };
+  }
+
+  // Le prochain match à mettre en avant : celui d'une convocation, sinon d'une équipe que j'encadre, sinon de mes catégories.
+  function prochainMatch(t, cats, convs) {
+    const horizon = addDays(t, 45);
+    const avenir = S.matchs.filter((m) => m.type === 'Match' && m.jour >= t && m.jour <= horizon);
+    const conv = convs.find((x) => x.m.type === 'Match' && x.m.jour <= horizon);
+    if (conv) return conv.m;
+    const mesCoach = new Set(coachStrict());
+    const vois = (m) => isDir() || estComm() || cats.has(m.categorie);
+    // À défaut, l'équipe 1 passe avant les autres équipes que je vois
+    return avenir.find((m) => mesCoach.has(m.categorie))
+      || avenir.find((m) => vois(m) && m.equipe === 'Seniors 1')
+      || avenir.find(vois) || null;
+  }
+  // Trois lettres pour le rond de l'adversaire (pas de logo dans l'appli) : « GANNAT S.C. » donne GAN.
+  function initialesAdv(nom) {
+    const mot = String(nom || '').split(/\s+/).find((w) => /^[A-Za-zÀ-ÿ'-]{3,}$/.test(w)) || String(nom || '?');
+    return mot.replace(/[^A-Za-zÀ-ÿ]/g, '').slice(0, 3).toUpperCase() || '?';
+  }
+  function blocProchainMatch(m, convsMatch) {
+    const nous = '<div class="pm-club"><img src="icons/logo.png" alt=""><span>SCSP</span></div>';
+    const eux = `<div class="pm-club"><span class="pm-adv" aria-hidden="true">${esc(initialesAdv(m.adversaire))}</span><span>${esc(m.adversaire || 'Adversaire à préciser')}</span></div>`;
+    const journee = (String(m.competition || '').match(/journ[ée]e\s*\d+/i) || [''])[0];
+    const lieu = m.domicile ? 'À domicile · stade de la Moutte' : `À l'extérieur${m.lieu ? ` · ${lieuCourt(m.lieu)}` : ''}`;
+    let bas = '';
+    if (convsMatch.length) {
+      bas = convsMatch.map(({ c, j }) => `<div class="pm-rep"><span>${j.compte === S.me.id ? 'Votre convocation' : `Convocation de ${esc(j.prenom)}`}</span>${boutonsReponse(c)}</div>`).join('');
+    } else if (isCoach(m.categorie)) {
+      const cs = S.conv.filter((c) => c.match_id === m.id);
+      if (cs.length) {
+        const n = (r) => cs.filter((c) => (r ? c.reponse === r : !c.reponse)).length;
+        bas = `<div class="pm-chiffres"><div><b class="ok">${n('present')}</b><span>présent${n('present') > 1 ? 's' : ''}</span></div><div><b class="non">${n('absent')}</b><span>absent${n('absent') > 1 ? 's' : ''}</span></div><div><b>${n('')}</b><span>sans réponse</span></div></div>
+          <a class="btn plein" href="#/match/${m.id}">Voir la convocation</a>`;
+      } else bas = `<a class="btn plein" href="#/convoquer/${m.id}">Convoquer les joueurs</a>`;
+    } else bas = `<a class="btn sec plein" href="#/match/${m.id}">Voir le match</a>`;
+    return `<section class="prochain-match"><div class="pm-voile">
+      <div class="pm-haut"><span class="pm-pilule">Prochain match · ${esc(titreCourt(m))}</span>${journee ? `<span class="pm-journee">${esc(cap(journee.toLowerCase()))}</span>` : ''}</div>
+      <a class="pm-affiche" href="#/match/${m.id}">${m.domicile ? nous : eux}<span class="pm-vs">VS</span>${m.domicile ? eux : nous}</a>
+      <div class="pm-date">${esc(jourLong(m.jour))}${m.heure ? ` · <span>${hm(m.heure)}</span>` : ''}</div>
+      <div class="pm-lieu">${esc(lieu)}${m.rdv ? ` · RDV ${hm(m.rdv)}` : ''}</div>
+      ${bas}</div></section>`;
+  }
+  // Une séance de la semaine, en carte (accueil) : on répond sans ouvrir la fiche.
+  function carteSeance(e) {
+    const miens = e.jour >= today() && !e.annule ? mesJoueursSeance(e) : [];
+    const c = comptePresences(e);
+    let bas = '';
+    if (e.annule) bas = `<span class="cs-annule">Annulé${e.note ? ` · ${esc(e.note)}` : ''}</span>`;
+    else if (miens.length) bas = miens.map((j) => `<div class="cs-pres"><span>${esc(j.prenom)}</span>${boutonsPresence(e, j)}</div>`).join('');
+    else if (c.total) bas = `<span class="discret">${c.oui} présent${c.oui > 1 ? 's' : ''} sur ${c.total}</span>`;
+    return `<div class="carte-seance${e.annule ? ' annulee' : ''}"><a href="#/seance/${e.id}"><span class="cs-quand">${esc(jourCourt(e.jour))} · ${hm(e.heure)}</span><b>Entraînement ${esc(catNom(e.categorie))}</b></a>${bas}</div>`;
   }
 
   // Boutique et réseaux du club (demande de Vince, 20/12), en bas de l'accueil pour tout le monde.
