@@ -24,7 +24,8 @@ insert into public.categories (id, nom, ordre, en_veille) values
   ('U13', 'U13', 6, false),
   ('U11', 'U11', 7, false),
   ('U9', 'U9', 8, false),
-  ('U7', 'U7', 9, false)
+  ('U7', 'U7', 9, false),
+  ('Foot Baby', 'Foot Baby', 10, false)
 on conflict (id) do update set ordre = excluded.ordre;
 
 -- Profils : un par compte. Le premier compte créé devient administrateur.
@@ -245,7 +246,7 @@ $$;
 -- Foot à 11 : il faut un arbitre de touche.
 create or replace function public.foot_a_11 (m public.matchs) returns boolean
 language sql stable as $$
-  select coalesce(m.categorie, '') not in ('U13', 'U11', 'U9', 'U7')
+  select coalesce(m.categorie, '') not in ('U13', 'U11', 'U9', 'U7', 'Foot Baby')
      and m.equipe not in ('Seniors F8', 'Seniors F2')
      and m.competition !~* '(^|[^A-Z0-9])A 8([^0-9]|$)';
 $$;

@@ -185,6 +185,9 @@
 
   const catNom = (id) => (S.cats.find((c) => c.id === id) || {}).nom || id || '';
   const enVeille = (id) => !!(S.cats.find((c) => c.id === id) || {}).en_veille;
+  // Foot Baby (3 à 5 ans) : des enfants, sans numéro ni poste, et sans compte à eux (ce sont les parents qui répondent).
+  const PETITS = new Set(['Foot Baby']);
+  const petits = (id) => PETITS.has(id);
   const badgeVeille = (id) => (enVeille(id) ? ' <span class="badge gris">en veille</span>' : '');
   const filNom = (f) => (f === 'general' ? 'Général' : f === 'bureau' ? 'Bureau' : catNom(f));
   const filAbrev = (f) => ({ general: 'Tous', bureau: 'Bur', Seniors: 'Sen', 'Seniors F': 'SenF' }[f] || f);
@@ -1404,13 +1407,15 @@
         ${isAdmin() ? `<button class="btn sec petit" data-act="veille" data-cat="${esc(cat)}" data-val="">Réactiver ${esc(catNom(cat))}</button>` : ''}</section>`;
     }
     h += `<section class="carte"><h3>Encadrement</h3>${coachs.length ? `<p>${coachs.map(esc).join(', ')}</p>` : '<p class="discret">Aucun coach indiqué.</p>'}</section>`;
-    h += `<section class="carte"><h3>Joueurs <span class="compte">${joueurs.length}</span></h3>`;
-    if (coach) h += `<a class="btn sec petit" href="#/joueur/nouveau/${enc(cat)}">Ajouter un joueur</a>`;
+    const enfants = petits(cat);
+    h += `<section class="carte"><h3>${enfants ? 'Enfants' : 'Joueurs'} <span class="compte">${joueurs.length}</span></h3>`;
+    if (enfants) h += '<p class="discret">Foot Baby, de 3 à 5 ans : pas de numéro ni de poste, ce sont les parents qui répondent aux séances.</p>';
+    if (coach) h += `<a class="btn sec petit" href="#/joueur/nouveau/${enc(cat)}">${enfants ? 'Ajouter un enfant' : 'Ajouter un joueur'}</a>`;
     h += `<ul class="liste">${joueurs.map((j) => {
       const parents = S.resp.filter((x) => x.joueur_id === j.id).map((x) => nomDe(x.user_id));
       const inner = `<span class="num">${j.numero == null ? '' : j.numero}</span><span class="nom">${esc(nomJoueur(j))}${j.poste ? ` <span class="discret">${esc(j.poste)}</span>` : ''}${parents.length ? `<small>Parents : ${esc(parents.join(', '))}</small>` : ''}</span>${j.compte ? '<span class="tag">appli</span>' : ''}`;
       return coach ? `<li><a href="#/joueur/${j.id}">${inner}</a></li>` : `<li><div class="ligne">${inner}</div></li>`;
-    }).join('') || '<li><div class="ligne discret">Aucun joueur enregistré.</div></li>'}</ul></section>`;
+    }).join('') || `<li><div class="ligne discret">${enfants ? 'Aucun enfant enregistré.' : 'Aucun joueur enregistré.'}</div></li>`}</ul></section>`;
     if (coach) {
       const groupes = [['parent', 'Parents'], ['joueur', 'Joueurs avec un compte'], ['coach', 'Coachs']];
       h += `<section class="carte"><h3>Membres de l'appli en ${esc(catNom(cat))}</h3><p class="discret">Ils voient la discussion et les convocations de la catégorie.</p>`;
@@ -1421,7 +1426,7 @@
       }
       const dispo = comptesValides();
       h += `<div class="ajout"><select aria-label="Compte à ajouter" class="ajout-compte"><option value="">Ajouter un membre…</option>${dispo.map((p) => opt(p.id, nomComplet(p), '')).join('')}</select>
-        <select aria-label="En tant que" class="ajout-fonction">${opt('parent', 'Parent', '')}${opt('joueur', 'Joueur', '')}${isDir() ? opt('coach', 'Coach', '') : ''}</select></div>
+        <select aria-label="En tant que" class="ajout-fonction">${opt('parent', 'Parent', '')}${enfants ? '' : opt('joueur', 'Joueur', '')}${isDir() ? opt('coach', 'Coach', '') : ''}</select></div>
         <div class="boutons"><button class="btn sec" data-act="ajouter-membre" data-cat="${esc(cat)}">Ajouter</button></div></section>`;
     }
     return { titre: 'Équipes', html: h };
@@ -1434,14 +1439,15 @@
     if (!isCoach(j.categorie)) return { titre: 'Joueur', html: '<div class="vide">Réservé aux coachs de la catégorie.</div>' };
     const cats = coachCats();
     const comptes = comptesValides();
+    const enfant = petits(j.categorie);
     let h = `<form class="carte" data-form="joueur" data-id="${j.id}">
       <div class="deux"><label class="champ"><span>Prénom</span><input name="prenom" required maxlength="60" value="${esc(j.prenom)}"></label>
       <label class="champ"><span>Nom</span><input name="nom" maxlength="60" value="${esc(j.nom)}"></label></div>
-      <div class="deux"><label class="champ"><span>Numéro</span><input type="number" name="numero" min="0" max="99" inputmode="numeric" value="${j.numero == null ? '' : j.numero}"></label>
+      ${enfant ? '' : `<div class="deux"><label class="champ"><span>Numéro</span><input type="number" name="numero" min="0" max="99" inputmode="numeric" value="${j.numero == null ? '' : j.numero}"></label>
       <label class="champ"><span>Poste</span><input name="poste" maxlength="40" list="liste-postes" value="${esc(j.poste)}"></label></div>
-      <datalist id="liste-postes"><option value="Gardien"><option value="Défenseur"><option value="Milieu"><option value="Attaquant"></datalist>
+      <datalist id="liste-postes"><option value="Gardien"><option value="Défenseur"><option value="Milieu"><option value="Attaquant"></datalist>`}
       <label class="champ"><span>Catégorie</span><select name="categorie">${S.cats.filter((c) => cats.includes(c.id)).map((c) => opt(c.id, c.nom, j.categorie)).join('')}</select></label>
-      <label class="champ"><span>Compte du joueur dans l'appli (s'il en a un)</span><select name="compte"><option value="">Aucun</option>${comptes.map((p) => opt(p.id, nomComplet(p), j.compte || '')).join('')}</select></label>
+      ${enfant ? '' : `<label class="champ"><span>Compte du joueur dans l'appli (s'il en a un)</span><select name="compte"><option value="">Aucun</option>${comptes.map((p) => opt(p.id, nomComplet(p), j.compte || '')).join('')}</select></label>`}
       <button class="btn plein">Enregistrer</button></form>`;
     if (!nouveau) {
       const parents = S.resp.filter((x) => x.joueur_id === j.id);
@@ -1451,7 +1457,7 @@
         <p class="discret">Le parent pourra répondre aux convocations et verra la discussion ${esc(catNom(j.categorie))}.</p></section>
         <section class="carte"><button class="btn danger" data-act="suppr-joueur" data-id="${j.id}">Retirer ce joueur</button></section>`;
     }
-    return { titre: nouveau ? 'Nouveau joueur' : nomJoueur(j), html: h };
+    return { titre: nouveau ? (petits(j.categorie) ? 'Nouvel enfant' : 'Nouveau joueur') : nomJoueur(j), html: h };
   }
 
   /* ---------- Bureau ---------- */
@@ -1520,7 +1526,7 @@
       <h3>Rôles dans les équipes</h3>
       <p class="discret">Cochez tout ce qui s'applique : une même personne peut être à la fois joueur, parent et coach, dans plusieurs catégories, et membre du bureau en plus.</p>
       <div class="champ"><table class="grille"><thead><tr><th></th><th>Joueur</th><th>Parent</th><th>Coach</th></tr></thead><tbody>
-      ${S.cats.map((cat) => `<tr><th>${esc(cat.nom)}</th>${['joueur', 'parent', 'coach'].map((f) => `<td><input type="checkbox" name="adh" value="${esc(`${cat.id}|${f}`)}"${a(cat.id, f) ? ' checked' : ''} aria-label="${esc(`${f} ${cat.nom}`)}"></td>`).join('')}</tr>`).join('')}
+      ${S.cats.map((cat) => `<tr><th>${esc(cat.nom)}</th>${['joueur', 'parent', 'coach'].map((f) => (f === 'joueur' && petits(cat.id) && !a(cat.id, f) ? '<td></td>' : `<td><input type="checkbox" name="adh" value="${esc(`${cat.id}|${f}`)}"${a(cat.id, f) ? ' checked' : ''} aria-label="${esc(`${f} ${cat.nom}`)}"></td>`)).join('')}</tr>`).join('')}
       </tbody></table></div>
       <p class="discret">Joueur : une fiche joueur est créée s'il n'en a pas. Parent : liez ensuite ses enfants ci-dessous.</p>
       <button class="btn plein">Enregistrer</button></form>`;
@@ -2071,11 +2077,12 @@
     },
     joueur: (f) => {
       const e = f.elements;
-      const num = parseInt(e.numero.value, 10);
+      const num = e.numero ? parseInt(e.numero.value, 10) : NaN;
       const row = {
         prenom: e.prenom.value.trim(), nom: e.nom.value.trim(), numero: Number.isFinite(num) ? num : null,
-        poste: e.poste.value.trim(), categorie: e.categorie.value, compte: e.compte.value || null,
+        poste: e.poste ? e.poste.value.trim() : '', categorie: e.categorie.value, compte: e.compte ? e.compte.value || null : null,
       };
+      if (petits(row.categorie)) Object.assign(row, { numero: null, poste: '', compte: null });
       busy(f, async () => {
         const id = f.dataset.id;
         if (id) await q(sb.from('joueurs').update(row).eq('id', id));
