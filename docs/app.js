@@ -1508,16 +1508,21 @@
     const moi = c.id === S.me.id;
     const gereStatut = !moi && (isAdmin() || c.role === 'membre');
     const gereRole = !moi && isAdmin();
+    const roles = rolesTexte(c.id);
     let h = `<section class="carte"><h3>${esc(nomComplet(c))}</h3><p>${esc(c.email)}</p>
-      ${c.demande ? `<blockquote>${esc(c.demande)}</blockquote>` : ''}<p class="discret">Inscrit le ${esc(fDate.format(new Date(c.cree_le)))}</p></section>
+      ${c.demande ? `<blockquote>${esc(c.demande)}</blockquote>` : ''}<p class="discret">Inscrit le ${esc(fDate.format(new Date(c.cree_le)))}</p>
+      <p class="roles-resume"><b>Rôles :</b> ${roles ? roles.split(' · ').map((x) => `<span class="tag">${esc(x)}</span>`).join(' ') : '<span class="discret">aucun pour l\'instant</span>'}</p></section>
       <form class="carte" data-form="compte" data-id="${c.id}">
-      <div class="deux"><label class="champ"><span>Statut</span><select name="statut"${gereStatut ? '' : ' disabled'}>${opt('valide', 'Validé', c.statut)}${opt('en_attente', 'En attente', c.statut)}${opt('refuse', 'Refusé', c.statut)}</select></label>
-      <label class="champ"><span>Rôle</span><select name="role"${gereRole ? '' : ' disabled'}>${opt('membre', 'Membre', c.role)}${opt('dirigeant', 'Dirigeant', c.role)}${opt('admin', 'Administrateur', c.role)}</select></label></div>
-      ${isAdmin() ? '' : '<p class="discret">Seul un administrateur peut nommer des dirigeants.</p>'}
-      <div class="champ"><span>Catégories</span><table class="grille"><thead><tr><th></th><th>Joueur</th><th>Parent</th><th>Coach</th></tr></thead><tbody>
+      <h3>Accès à l'appli</h3>
+      <div class="deux"><label class="champ"><span>Statut du compte</span><select name="statut"${gereStatut ? '' : ' disabled'}>${opt('valide', 'Validé', c.statut)}${opt('en_attente', 'En attente', c.statut)}${opt('refuse', 'Refusé', c.statut)}</select></label>
+      <label class="champ"><span>Membre du bureau</span><select name="role"${gereRole ? '' : ' disabled'}>${opt('membre', 'Non', c.role)}${opt('dirigeant', 'Oui, dirigeant', c.role)}${opt('admin', 'Oui, administrateur', c.role)}</select></label></div>
+      <p class="discret">Un dirigeant voit toutes les catégories et gère les comptes ; un administrateur peut en plus nommer les dirigeants.${isAdmin() ? '' : ' Seul un administrateur peut changer ce choix.'}</p>
+      <h3>Rôles dans les équipes</h3>
+      <p class="discret">Cochez tout ce qui s'applique : une même personne peut être à la fois joueur, parent et coach, dans plusieurs catégories, et membre du bureau en plus.</p>
+      <div class="champ"><table class="grille"><thead><tr><th></th><th>Joueur</th><th>Parent</th><th>Coach</th></tr></thead><tbody>
       ${S.cats.map((cat) => `<tr><th>${esc(cat.nom)}</th>${['joueur', 'parent', 'coach'].map((f) => `<td><input type="checkbox" name="adh" value="${esc(`${cat.id}|${f}`)}"${a(cat.id, f) ? ' checked' : ''} aria-label="${esc(`${f} ${cat.nom}`)}"></td>`).join('')}</tr>`).join('')}
       </tbody></table></div>
-      <p class="discret">Joueur : une fiche joueur est créée s'il n'en a pas. Parent : liez ensuite son enfant ci-dessous.</p>
+      <p class="discret">Joueur : une fiche joueur est créée s'il n'en a pas. Parent : liez ensuite ses enfants ci-dessous.</p>
       <button class="btn plein">Enregistrer</button></form>`;
     const catsParent = adh.filter((x) => x.fonction === 'parent').map((x) => x.categorie);
     if (catsParent.length) {

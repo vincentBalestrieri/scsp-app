@@ -393,3 +393,7 @@ body.chat #toast, body.auth #toast { bottom: calc(90px + var(--sb)); }
 .badge.annule { background: #fde4e7; color: var(--rouge); }
 .ajout-agenda { margin: .5rem 0 .1rem; }
 button.puce { cursor: pointer; }
+.roles-resume { margin-top: .5rem; display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+.roles-resume .tag { margin: 0; }
+form.carte > h3 { margin-top: .2rem; }
+form.carte > h3 ~ h3 { margin-top: 1.1rem; }
