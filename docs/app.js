@@ -66,6 +66,10 @@
     cal: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
     team: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M16 14.3c2.9.3 5 2.6 5 5.7"/></svg>',
     idee: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/></svg>',
+    boutique: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1.2 12H6.2z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/></svg>',
+    facebook: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 21v-7h3l.5-3.5H14V8.6c0-1 .4-1.6 1.7-1.6h1.9V4c-.4-.1-1.6-.2-2.8-.2-2.7 0-4.3 1.6-4.3 4.5v2.2H7.5V14h3v7"/></svg>',
+    instagram: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17.2 6.8h.01"/></svg>',
+    externe: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
     desk: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5h6v2M3 13h18"/></svg>',
     send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg>',
     photo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
@@ -864,7 +868,19 @@
       h += `<h3 class="titre-section">Mes coups de main</h3><section class="carte">${miens.map(({ b, m }) => `<a class="besoin-ligne" href="#/match/${m.id}"><div><b>${esc(b.poste)}</b> · ${esc(jourCourt(m.jour))}${m.heure ? ` ${hm(m.heure)}` : ''}<br>
         <span class="discret">${esc(titreCourt(m))} ${esc(adversaireTexte(m))}</span></div></a>`).join('')}</section>`;
     }
+    h += carteLiensClub();
     return { titre: 'Accueil', html: h };
+  }
+
+  // Boutique et réseaux du club (demande de Vince, 20/12), en bas de l'accueil pour tout le monde.
+  const LIENS_CLUB = [
+    { ic: 'boutique', nom: 'Boutique officielle', detail: 'Sur Grinta', url: 'https://app.grinta.eu/sc-saint-pourcain-sur-sioule/adult/official' },
+    { ic: 'facebook', nom: 'Facebook', detail: 'SCSP Football', url: 'https://www.facebook.com/rougeetnoiress/' },
+    { ic: 'instagram', nom: 'Instagram', detail: '@scsp_foot', url: 'https://www.instagram.com/scsp_foot/' },
+  ];
+  function carteLiensClub() {
+    return `<h3 class="titre-section">Le club en ligne</h3><section class="carte liens-club">${LIENS_CLUB.map((l) => `<a class="lien-club ${l.ic}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">
+      <span class="ri">${IC[l.ic]}</span><span class="nom"><b>${esc(l.nom)}</b><small>${esc(l.detail)}</small></span><span class="ext">${IC.externe}</span></a>`).join('')}</section>`;
   }
 
   function banniereInstall() {
