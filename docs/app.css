@@ -183,9 +183,9 @@ textarea { resize: vertical; }
     linear-gradient(100deg, rgba(15, 15, 16, .93) 0%, rgba(50, 8, 15, .82) 50%, rgba(59, 9, 17, .50) 100%),
     url('images/stade.jpg') 50% 42% / cover no-repeat, #3b0911;
   color: #fff; border-radius: var(--r); padding: 1.1rem 1rem; margin-bottom: .8rem; }
-/* Accueil : photo de couverture du club (celle de la page Facebook), puis le bonjour sur un bandeau sombre */
+/* Accueil : photo du stade de la Moutte en bandeau, puis le bonjour sur un bandeau sombre */
 .bonjour.avec-photo { padding: 0; overflow: hidden; background: linear-gradient(100deg, #0f0f10 0%, #2d070e 60%, #3b0911 100%); }
-.bonjour-photo { aspect-ratio: 32 / 9; background: url('images/couverture.jpg') 50% 45% / cover no-repeat, #2d070e; }
+.bonjour-photo { aspect-ratio: 32 / 9; background: url('images/stade.jpg') 50% 56% / cover no-repeat, #2d070e; }
 .bonjour-texte { position: relative; padding: .85rem 1rem 1rem; border-top: 3px solid var(--rouge); }
 .bonjour h2 { font-family: var(--titre); font-weight: 400; font-size: 1.9rem; letter-spacing: .03em; line-height: 1; margin-bottom: .3rem; }
 .bonjour p { color: #d6d6dc; font-size: .92rem; }

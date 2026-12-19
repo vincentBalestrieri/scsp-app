@@ -763,7 +763,7 @@
     const t = today();
     const dans21 = addDays(t, 21);
     const cats = new Set(myCats());
-    let h = `<section class="bonjour avec-photo"><div class="bonjour-photo" role="img" aria-label="Photo du club, saison 2026-2027"></div>
+    let h = `<section class="bonjour avec-photo"><div class="bonjour-photo" role="img" aria-label="Le stade de la Moutte"></div>
       <div class="bonjour-texte"><h2>Bonjour ${esc(S.me.prenom)} !</h2><p>${esc(rolesTexte(S.me.id) || "Bienvenue dans l'appli du club.")}</p></div></section>`;
     h += banniereInstall();
     if (!isDir() && !cats.size) {
