@@ -276,6 +276,7 @@ ul.noms li .lien { font-size: .85rem; margin-left: .3rem; }
 .fil-avatar { width: 46px; height: 46px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; background: var(--noir); color: #fff; font-family: var(--titre); font-size: 1.05rem; letter-spacing: .03em; }
 .fil-avatar.gen { background: var(--rouge); }
 .fil-avatar.bur { background: #4a4a52; }
+.fil-avatar.com { background: #7a0f1f; }
 .fil-corps { flex: 1; min-width: 0; }
 .fil-nom { font-weight: 700; }
 .fil-dernier { color: var(--discret); font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

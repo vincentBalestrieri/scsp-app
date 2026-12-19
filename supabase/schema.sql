@@ -38,6 +38,9 @@ create table if not exists public.profils (
   statut text not null default 'en_attente' check (statut in ('en_attente', 'valide', 'refuse')),
   cree_le timestamptz not null default now()
 );
+-- Droit « communication » : accès à la discussion Communication (posts Facebook/Instagram, affiches).
+-- Indépendant du rôle : un parent, un joueur ou un coach peut l'avoir. Les dirigeants y ont accès d'office.
+alter table public.profils add column if not exists communication boolean not null default false;
 
 -- Adhésions : à quelles catégories un compte a accès, et à quel titre.
 create table if not exists public.adhesions (
@@ -108,7 +111,7 @@ create table if not exists public.benevolat (
   unique (match_id, poste, user_id)
 );
 
--- Messages des fils de discussion : 'general', 'bureau' ou l'id d'une catégorie.
+-- Messages des fils de discussion : 'general', 'bureau', 'communication' ou l'id d'une catégorie.
 -- Un message porte un texte, une photo (chemin dans le stockage « photos »), ou les deux.
 create table if not exists public.messages (
   id bigint generated always as identity primary key,
@@ -188,6 +191,14 @@ language sql stable security definer set search_path = public as $$
                  where id = auth.uid () and statut = 'valide' and role = 'admin');
 $$;
 
+-- Droit communication : donné par un dirigeant (fonction gerer_communication), ou dirigeant lui-même.
+create or replace function public.est_comm () returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profils
+                 where id = auth.uid () and statut = 'valide'
+                   and (communication or role in ('dirigeant', 'admin')));
+$$;
+
 create or replace function public.dans_categorie (cat text) returns boolean
 language sql stable security definer set search_path = public as $$
   select public.est_valide () and exists (
@@ -202,13 +213,15 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- Qui lit quel fil : le général pour tous, le bureau pour les dirigeants,
+-- la communication pour ceux qui ont le droit communication (et les dirigeants),
 -- le fil d'une catégorie pour ses membres (et les dirigeants).
 create or replace function public.peut_lire_fil (f text) returns boolean
 language sql stable security definer set search_path = public as $$
   select public.est_valide () and (
     f = 'general'
     or public.est_dirigeant ()
-    or (f <> 'bureau' and public.dans_categorie (f)));
+    or (f = 'communication' and public.est_comm ())
+    or (f not in ('bureau', 'communication') and public.dans_categorie (f)));
 $$;
 
 -- Une photo du stockage est visible par ceux qui lisent la discussion où elle a été envoyée.
@@ -397,6 +410,23 @@ end $$;
 revoke all on function public.gerer_compte (uuid, text, text) from public, anon;
 grant execute on function public.gerer_compte (uuid, text, text) to authenticated;
 
+-- Donner ou retirer le droit communication : réservé aux dirigeants.
+create or replace function public.gerer_communication (cible uuid, actif boolean)
+returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.est_dirigeant () then
+    raise exception 'Réservé aux dirigeants';
+  end if;
+  update public.profils set communication = coalesce(actif, false) where id = cible;
+  if not found then
+    raise exception 'Compte introuvable';
+  end if;
+end $$;
+
+revoke all on function public.gerer_communication (uuid, boolean) from public, anon;
+grant execute on function public.gerer_communication (uuid, boolean) to authenticated;
+
 -- Liste des comptes pour les dirigeants (avec l'email et la demande d'inscription).
 create or replace function public.liste_comptes ()
 returns table (id uuid, prenom text, nom text, email text, demande text,
@@ -465,7 +495,7 @@ revoke insert, update, delete on public.profils from anon, authenticated;
 grant update (prenom, nom) on public.profils to authenticated;
 -- La demande d'inscription n'est lisible que par les dirigeants (fonction liste_comptes).
 revoke select on public.profils from anon, authenticated;
-grant select (id, prenom, nom, role, statut, cree_le) on public.profils to authenticated;
+grant select (id, prenom, nom, role, statut, cree_le, communication) on public.profils to authenticated;
 
 -- Adhésions : gérées par les dirigeants.
 drop policy if exists adhesions_lire on public.adhesions;

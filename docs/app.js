@@ -181,7 +181,10 @@
   const coachStrict = () => ordreCats(new Set(adhDe(S.me.id).filter((a) => a.fonction === 'coach').map((a) => a.categorie)));
   const mesJoueurs = () => S.joueurs.filter((j) => j.compte === S.me.id || S.resp.some((r) => r.joueur_id === j.id && r.user_id === S.me.id));
   const placesPoste = (p) => ({ Buvette: 2, Installation: 3, Rangement: 3 }[p] || 1);
-  const fils = () => ['general', ...(isDir() ? ['bureau'] : []), ...myCats()];
+  // Droit communication : discussion Communication (posts, affiches), donné par un dirigeant.
+  const aDroitComm = (p) => !!p && p.statut === 'valide' && (p.communication || ['dirigeant', 'admin'].includes(p.role));
+  const estComm = () => aDroitComm(S.me);
+  const fils = () => ['general', ...(isDir() ? ['bureau'] : []), ...(estComm() ? ['communication'] : []), ...myCats()];
 
   const catNom = (id) => (S.cats.find((c) => c.id === id) || {}).nom || id || '';
   const enVeille = (id) => !!(S.cats.find((c) => c.id === id) || {}).en_veille;
@@ -189,8 +192,8 @@
   const PETITS = new Set(['Foot Baby']);
   const petits = (id) => PETITS.has(id);
   const badgeVeille = (id) => (enVeille(id) ? ' <span class="badge gris">en veille</span>' : '');
-  const filNom = (f) => (f === 'general' ? 'Général' : f === 'bureau' ? 'Bureau' : catNom(f));
-  const filAbrev = (f) => ({ general: 'Tous', bureau: 'Bur', Seniors: 'Sen', 'Seniors F': 'SenF' }[f] || f);
+  const filNom = (f) => (f === 'general' ? 'Général' : f === 'bureau' ? 'Bureau' : f === 'communication' ? 'Communication' : catNom(f));
+  const filAbrev = (f) => ({ general: 'Tous', bureau: 'Bur', communication: 'Com', Seniors: 'Sen', 'Seniors F': 'SenF', 'Foot Baby': 'Baby' }[f] || f);
   const nomComplet = (p) => (p ? `${p.prenom || ''} ${p.nom || ''}`.trim() : '') || 'Sans nom';
   const nomDe = (id) => { const p = S.profils.get(id); return p ? nomComplet(p) : 'Ancien membre'; };
   const prenomDe = (id) => { const p = S.profils.get(id); return p ? p.prenom || nomComplet(p) : 'Ancien membre'; };
@@ -205,6 +208,7 @@
     const morceaux = [];
     if (p && p.role === 'admin') morceaux.push('Administrateur');
     else if (p && p.role === 'dirigeant') morceaux.push('Dirigeant');
+    if (p && p.communication) morceaux.push('Communication');
     const a = adhDe(uid);
     for (const [f, label] of [['coach', 'Coach'], ['joueur', 'Joueur'], ['parent', 'Parent']]) {
       const cats = ordreCats(new Set(a.filter((x) => x.fonction === f).map((x) => x.categorie)));
@@ -315,7 +319,7 @@
   const LOAD = {
     cats: async () => { S.cats = await q(sb.from('categories').select('id,nom,ordre,en_veille').order('ordre')); },
     profils: async () => {
-      const rows = await q(sb.from('profils').select('id,prenom,nom,role,statut'));
+      const rows = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication'));
       S.profils = new Map(rows.map((p) => [p.id, p]));
       if (S.me && S.profils.get(S.me.id)) S.me = S.profils.get(S.me.id);
     },
@@ -543,7 +547,7 @@
     S.started = true;
     root.innerHTML = '<div class="splash"><img src="icons/logo.png" alt=""><p>Connexion…</p></div>';
     try {
-      const me = await q(sb.from('profils').select('id,prenom,nom,role,statut').eq('id', S.session.user.id).maybeSingle());
+      const me = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication').eq('id', S.session.user.id).maybeSingle());
       if (!me) throw new Error("Votre profil n'a pas été trouvé. Déconnectez-vous puis réessayez.");
       S.me = me;
       if (me.statut !== 'valide') { afficherAttente(); return; }
@@ -638,7 +642,7 @@
 
   async function verifierStatut(manuel) {
     try {
-      const me = await q(sb.from('profils').select('id,prenom,nom,role,statut').eq('id', S.session.user.id).maybeSingle());
+      const me = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication').eq('id', S.session.user.id).maybeSingle());
       if (me && me.statut === 'valide') {
         clearInterval(S.pollTimer);
         S.started = false;
@@ -871,7 +875,7 @@
       const contenu = last && last.photo ? `📷 Photo${last.texte ? ` · ${last.texte}` : ''}` : last ? last.texte : '';
       const apercu = last ? esc(`${last.user_id === S.me.id ? 'Vous' : prenomDe(last.user_id)} : ${contenu.slice(0, 90)}`) : '<span class="discret">Aucun message</span>';
       return `<a class="fil-ligne" href="#/fil/${enc(f)}">
-        <div class="fil-avatar${f === 'general' ? ' gen' : f === 'bureau' ? ' bur' : ''}">${esc(filAbrev(f))}</div>
+        <div class="fil-avatar${f === 'general' ? ' gen' : f === 'bureau' ? ' bur' : f === 'communication' ? ' com' : ''}">${esc(filAbrev(f))}</div>
         <div class="fil-corps"><div class="fil-nom">${esc(filNom(f))}${badgeVeille(f)}</div><div class="fil-dernier">${apercu}</div></div>
         <div class="fil-droite">${last ? `<span class="fil-heure">${esc(quand(last.cree_le))}</span>` : ''}${n ? `<b class="pastille">${n > 99 ? '99+' : n}</b>` : ''}</div></a>`;
     }).join('');
@@ -1528,6 +1532,7 @@
       <div class="deux"><label class="champ"><span>Statut du compte</span><select name="statut"${gereStatut ? '' : ' disabled'}>${opt('valide', 'Validé', c.statut)}${opt('en_attente', 'En attente', c.statut)}${opt('refuse', 'Refusé', c.statut)}</select></label>
       <label class="champ"><span>Membre du bureau</span><select name="role"${gereRole ? '' : ' disabled'}>${opt('membre', 'Non', c.role)}${opt('dirigeant', 'Oui, dirigeant', c.role)}${opt('admin', 'Oui, administrateur', c.role)}</select></label></div>
       <p class="discret">Un dirigeant voit toutes les catégories et gère les comptes ; un administrateur peut en plus nommer les dirigeants.${isAdmin() ? '' : ' Seul un administrateur peut changer ce choix.'}</p>
+      <label class="coche"><input type="checkbox" name="communication"${(S.profils.get(c.id) || {}).communication ? ' checked' : ''}> <span>Droit communication : accès à la discussion Communication, où l'on prépare les posts Facebook et Instagram et les affiches.${['dirigeant', 'admin'].includes(c.role) ? ' Les dirigeants y ont déjà accès.' : ''}</span></label>
       <h3>Rôles dans les équipes</h3>
       <p class="discret">Cochez tout ce qui s'applique : une même personne peut être à la fois joueur, parent et coach, dans plusieurs catégories, et membre du bureau en plus.</p>
       <div class="champ"><table class="grille"><thead><tr><th></th><th>Joueur</th><th>Parent</th><th>Coach</th></tr></thead><tbody>
@@ -2104,6 +2109,8 @@
       if (!c) return;
       const statut = f.elements.statut.value;
       const role = f.elements.role.value;
+      const comm = f.elements.communication.checked;
+      const commAvant = !!(S.profils.get(id) || {}).communication;
       const voulu = new Set([...f.querySelectorAll('input[name=adh]:checked')].map((i) => i.value));
       const actuel = new Set(adhDe(id).map((a) => `${a.categorie}|${a.fonction}`));
       const ajout = [...voulu].filter((x) => !actuel.has(x));
@@ -2112,6 +2119,7 @@
         if (statut !== c.statut || role !== c.role) {
           await q(sb.rpc('gerer_compte', { cible: id, nouveau_statut: statut !== c.statut ? statut : null, nouveau_role: role !== c.role ? role : null }));
         }
+        if (comm !== commAvant) await q(sb.rpc('gerer_communication', { cible: id, actif: comm }));
         if (ajout.length) await q(sb.from('adhesions').insert(ajout.map((x) => { const [categorie, fonction] = x.split('|'); return { user_id: id, categorie, fonction }; })));
         for (const x of retrait) {
           const [categorie, fonction] = x.split('|');
