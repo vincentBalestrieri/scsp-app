@@ -763,7 +763,8 @@
     const t = today();
     const dans21 = addDays(t, 21);
     const cats = new Set(myCats());
-    let h = `<section class="bonjour"><h2>Bonjour ${esc(S.me.prenom)} !</h2><p>${esc(rolesTexte(S.me.id) || "Bienvenue dans l'appli du club.")}</p></section>`;
+    let h = `<section class="bonjour avec-photo"><div class="bonjour-photo" role="img" aria-label="Photo du club, saison 2026-2027"></div>
+      <div class="bonjour-texte"><h2>Bonjour ${esc(S.me.prenom)} !</h2><p>${esc(rolesTexte(S.me.id) || "Bienvenue dans l'appli du club.")}</p></div></section>`;
     h += banniereInstall();
     if (!isDir() && !cats.size) {
       h += `<section class="carte info"><p>Un dirigeant doit encore vous rattacher à une catégorie (joueur, parent ou coach). En attendant, vous avez la discussion Générale et le calendrier du club.</p></section>`;
