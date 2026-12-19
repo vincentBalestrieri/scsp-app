@@ -183,13 +183,17 @@
   const coachStrict = () => ordreCats(new Set(adhDe(S.me.id).filter((a) => a.fonction === 'coach').map((a) => a.categorie)));
   const mesJoueurs = () => S.joueurs.filter((j) => j.compte === S.me.id || S.resp.some((r) => r.joueur_id === j.id && r.user_id === S.me.id));
   const placesPoste = (p) => ({ Buvette: 2, Installation: 3, Rangement: 3 }[p] || 1);
-  // Droit communication : discussion Communication (posts, affiches), donné par un dirigeant.
-  const aDroitComm = (p) => !!p && p.statut === 'valide' && (p.communication || ['dirigeant', 'admin'].includes(p.role));
+  // Droit communication : discussion Communication (posts, affiches), donné par un dirigeant
+  // (être dirigeant ne le donne pas : un dirigeant qui fait la communication se le donne en plus).
+  const aDroitComm = (p) => !!p && p.statut === 'valide' && !!p.communication;
   const estComm = () => aDroitComm(S.me);
   // Le droit communication lit aussi les discussions de toutes les catégories (sans y écrire), pour y prendre des infos.
+  // Discussions des catégories : seulement leurs membres (joueurs, parents, coachs). Un dirigeant n'y entre
+  // que s'il est membre de la catégorie (Vince, 20/12) ; il a en plus Général et Bureau.
+  const catsMembre = () => ordreCats(new Set(adhDe(S.me.id).map((a) => a.categorie)));
   const fils = () => ['general', ...(isDir() ? ['bureau'] : []), ...(estComm() ? ['communication'] : []),
-    ...(estComm() && !isDir() ? S.cats.map((c) => c.id) : myCats())];
-  const peutEcrire = (f) => f === 'general' || isDir() || (f === 'communication' ? estComm() : f !== 'bureau' && myCats().includes(f));
+    ...(estComm() ? S.cats.map((c) => c.id) : catsMembre())];
+  const peutEcrire = (f) => f === 'general' || (f === 'bureau' ? isDir() : f === 'communication' ? estComm() : catsMembre().includes(f));
 
   const catNom = (id) => (S.cats.find((c) => c.id === id) || {}).nom || id || '';
   const enVeille = (id) => !!(S.cats.find((c) => c.id === id) || {}).en_veille;
@@ -894,7 +898,7 @@
     return {
       titre: 'Discussions',
       html: `<section class="carte liste-fils">${lignes}</section>
-        <p class="discret centre">Chaque catégorie a sa discussion : seuls ses joueurs, parents et coachs (et les dirigeants) la voient, photos comprises.</p>`,
+        <p class="discret centre">Chaque catégorie a sa discussion : seuls ses joueurs, parents et coachs la voient, photos comprises (et ceux qui ont le droit communication, en lecture seule).</p>`,
     };
   }
 
@@ -1241,7 +1245,7 @@
     if (!e) {
       h += `<label class="champ"><span>Répéter</span><select name="repetition">${opt('0', 'Une seule fois', '7')}${opt('7', 'Chaque semaine', '7')}${opt('14', 'Toutes les 2 semaines', '7')}</select></label>
         <label class="champ"><span>Jusqu'au (si répété)</span><input type="date" name="jusqua" value="${finSaison()}"></label>
-        <label class="coche"><input type="checkbox" name="annoncer" checked> <span>Annoncer dans la discussion de la catégorie</span></label>`;
+        <label class="coche"><input type="checkbox" name="annoncer" checked> <span>Annoncer dans la discussion de la catégorie${cats.some((c) => !peutEcrire(c)) ? ' (si vous en êtes membre)' : ''}</span></label>`;
     } else if (e.serie) {
       h += `<div class="champ"><span>Appliquer les changements à</span><div class="radios"><label><input type="radio" name="portee" value="une" checked> Cette séance</label><label><input type="radio" name="portee" value="suite"> Celle-ci et les suivantes</label></div></div>`;
     }
@@ -1375,7 +1379,7 @@
         <ul class="cases">${joueurs.map((j) => `<li><label><input type="checkbox" name="j" value="${j.id}"${deja.has(j.id) ? ' checked' : ''}> <span>${j.numero != null ? `${j.numero}. ` : ''}${esc(nomJoueur(j))}${j.poste ? ` <span class="discret">${esc(j.poste)}</span>` : ''}</span></label></li>`).join('')}</ul>
         <label class="champ"><span>Heure de rendez-vous</span><input type="time" name="rdv" value="${hhmm(m.rdv)}"></label>
         <label class="champ"><span>Infos pour les joueurs (facultatif)</span><textarea name="note" rows="2" maxlength="1000" placeholder="ex. Prévoir les chaussures stabilisées">${esc(m.note)}</textarea></label>
-        <label class="coche"><input type="checkbox" name="annoncer"${deja.size ? '' : ' checked'}> <span>Annoncer la convocation dans la discussion ${esc(catNom(m.categorie))}</span></label>
+        ${peutEcrire(m.categorie) ? `<label class="coche"><input type="checkbox" name="annoncer"${deja.size ? '' : ' checked'}> <span>Annoncer la convocation dans la discussion ${esc(catNom(m.categorie))}</span></label>` : ''}
         <button class="btn plein">Enregistrer la convocation</button>
       </form>`;
     return { titre: 'Convocation', html: h };
@@ -1589,11 +1593,11 @@
       <form class="carte" data-form="compte" data-id="${c.id}">
       <h3>Accès à l'appli</h3>
       <div class="deux"><label class="champ"><span>Statut du compte</span><select name="statut"${gereStatut ? '' : ' disabled'}>${opt('valide', 'Validé', c.statut)}${opt('en_attente', 'En attente', c.statut)}${opt('refuse', 'Refusé', c.statut)}</select></label>
-      <label class="champ"><span>Membre du bureau</span><select name="role"${gereRole ? '' : ' disabled'}>${opt('membre', 'Non', c.role)}${opt('dirigeant', 'Oui, dirigeant', c.role)}${opt('admin', 'Oui, administrateur', c.role)}</select></label></div>
-      <p class="discret">Un dirigeant voit toutes les catégories et gère les comptes ; un administrateur peut en plus nommer les dirigeants.${isAdmin() ? '' : ' Seul un administrateur peut changer ce choix.'}</p>
-      <label class="coche"><input type="checkbox" name="communication"${(S.profils.get(c.id) || {}).communication ? ' checked' : ''}> <span>Droit communication : accès à la discussion Communication, où l'on prépare les posts Facebook et Instagram et les affiches.${['dirigeant', 'admin'].includes(c.role) ? ' Les dirigeants y ont déjà accès.' : ''}</span></label>
+      <label class="champ"><span>Dirigeant</span><select name="role"${gereRole ? '' : ' disabled'}>${opt('membre', 'Non', c.role)}${opt('dirigeant', 'Oui', c.role)}${opt('admin', 'Oui, administrateur', c.role)}</select></label></div>
+      <p class="discret">Un dirigeant gère les comptes, les équipes et l'agenda de toutes les catégories et a la discussion Bureau ; il n'entre dans la discussion d'une catégorie que s'il en est membre. Un administrateur peut en plus nommer les dirigeants et lit les idées et problèmes.${isAdmin() ? '' : ' Seul un administrateur peut changer ce choix.'}</p>
+      <label class="coche"><input type="checkbox" name="communication"${(S.profils.get(c.id) || {}).communication ? ' checked' : ''}> <span>Droit communication : accès à la discussion Communication, où l'on prépare les posts Facebook et Instagram et les affiches, et lecture des discussions de toutes les catégories pour y prendre des infos.</span></label>
       <h3>Rôles dans les équipes</h3>
-      <p class="discret">Cochez tout ce qui s'applique : une même personne peut être à la fois joueur, parent et coach, dans plusieurs catégories, et membre du bureau en plus.</p>
+      <p class="discret">Cochez tout ce qui s'applique : une même personne peut être à la fois joueur, parent et coach, dans plusieurs catégories, et dirigeant en plus.</p>
       <div class="champ"><table class="grille"><thead><tr><th></th><th>Joueur</th><th>Parent</th><th>Coach</th></tr></thead><tbody>
       ${S.cats.map((cat) => `<tr><th>${esc(cat.nom)}</th>${['joueur', 'parent', 'coach'].map((f) => (f === 'joueur' && petits(cat.id) && !a(cat.id, f) ? '<td></td>' : `<td><input type="checkbox" name="adh" value="${esc(`${cat.id}|${f}`)}"${a(cat.id, f) ? ' checked' : ''} aria-label="${esc(`${f} ${cat.nom}`)}"></td>`)).join('')}</tr>`).join('')}
       </tbody></table></div>
@@ -1722,7 +1726,7 @@
       <label class="champ"><span>Nouveau mot de passe (8 caractères minimum)</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
       <button class="btn sec">Changer</button></form>
       <section class="carte"><h3>Mes données</h3>
-      <p class="discret">Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Les discussions d'une catégorie ne sont lues que par ses membres et les dirigeants. Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.</p>
+      <p class="discret">Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Les discussions d'une catégorie ne sont lues que par ses membres, et par les quelques personnes qui ont le droit communication (en lecture seule). Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.</p>
       <div class="boutons"><button class="btn sec" data-act="deconnexion">Se déconnecter</button><button class="btn danger" data-act="suppr-compte">Supprimer mon compte</button></div></section>
       <p class="version">Appli SCSP v${VERSION} · Ensemble, tout devient possible</p>`;
     return { titre: 'Mon profil', html: h };
@@ -1774,12 +1778,16 @@
       if (!e) return;
       const annule = !e.annule;
       const quand = `${jourAbsolu(e.jour).toLowerCase()} à ${hm(e.heure)}`;
-      if (!window.confirm(annule ? `Annuler l'entraînement ${catNom(e.categorie)} du ${quand} ? Un message sera posté dans la discussion ${catNom(e.categorie)}.` : 'Rétablir cette séance ? Un message sera posté dans la discussion.')) return;
+      const poste = peutEcrire(e.categorie);
+      const avis = poste ? ` Un message sera posté dans la discussion ${catNom(e.categorie)}.` : '';
+      if (!window.confirm(annule ? `Annuler l'entraînement ${catNom(e.categorie)} du ${quand} ?${avis}` : `Rétablir cette séance ?${avis}`)) return;
       run(el, async () => {
         await q(sb.from('entrainements').update({ annule, maj_le: new Date().toISOString() }).eq('id', e.id).select('id').single());
         const texte = annule ? `❌ Entraînement ${catNom(e.categorie)} du ${quand} annulé.` : `✅ L'entraînement ${catNom(e.categorie)} du ${quand} a bien lieu.`;
-        const msg = await q(sb.from('messages').insert({ fil: e.categorie, texte }).select('id,fil,user_id,texte,cree_le').single());
-        ajouterMessage(msg, false);
+        if (poste) {
+          const msg = await q(sb.from('messages').insert({ fil: e.categorie, texte }).select('id,fil,user_id,texte,cree_le').single());
+          ajouterMessage(msg, false);
+        }
         await reload('entr');
         toast(annule ? 'Séance annulée' : 'Séance rétablie');
         rendu();
@@ -2089,7 +2097,7 @@
         const note = f.elements.note.value.trim();
         if (hhmm(rdv) !== hhmm(m.rdv) || note !== m.note) await q(sb.from('matchs').update({ rdv, note, maj_le: new Date().toISOString() }).eq('id', m.id));
         await reload('matchs', 'conv');
-        if (f.elements.annoncer.checked && choisis.size) {
+        if (f.elements.annoncer && f.elements.annoncer.checked && choisis.size && peutEcrire(m.categorie)) {
           const texte = texteConvocation(parId(S.matchs, m.id));
           const msg = await q(sb.from('messages').insert({ fil: m.categorie, texte }).select('id,fil,user_id,texte,cree_le').single());
           ajouterMessage(msg, false);
@@ -2139,7 +2147,7 @@
         }
         const serie = jours.length > 1 ? uuid() : null;
         const crees = await q(sb.from('entrainements').insert(jours.map((jour) => ({ ...row, jour, categorie: cat, serie }))).select('id,jour'));
-        if (e.annoncer && e.annoncer.checked) {
+        if (e.annoncer && e.annoncer.checked && peutEcrire(cat)) {
           const msg = await q(sb.from('messages').insert({ fil: cat, texte: texteSeances(cat, row, pas, jours) }).select('id,fil,user_id,texte,cree_le').single());
           ajouterMessage(msg, false);
         }

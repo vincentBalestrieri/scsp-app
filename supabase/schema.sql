@@ -202,12 +202,12 @@ language sql stable security definer set search_path = public as $$
                  where id = auth.uid () and statut = 'valide' and role = 'admin');
 $$;
 
--- Droit communication : donné par un dirigeant (fonction gerer_communication), ou dirigeant lui-même.
+-- Droit communication : donné par un dirigeant (fonction gerer_communication).
+-- Être dirigeant ne le donne pas : un dirigeant qui fait la communication se le donne en plus.
 create or replace function public.est_comm () returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.profils
-                 where id = auth.uid () and statut = 'valide'
-                   and (communication or role in ('dirigeant', 'admin')));
+                 where id = auth.uid () and statut = 'valide' and communication);
 $$;
 
 create or replace function public.dans_categorie (cat text) returns boolean
@@ -224,13 +224,14 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- Qui écrit dans quel fil : le général pour tous, le bureau pour les dirigeants,
--- la communication pour ceux qui ont le droit communication (et les dirigeants),
--- le fil d'une catégorie pour ses membres (et les dirigeants).
+-- la communication pour ceux qui ont le droit communication,
+-- le fil d'une catégorie pour ses membres seulement (joueurs, parents, coachs).
+-- Un dirigeant n'entre dans le fil d'une catégorie que s'il en est membre (Vince, 20/12).
 create or replace function public.peut_ecrire_fil (f text) returns boolean
 language sql stable security definer set search_path = public as $$
   select public.est_valide () and (
     f = 'general'
-    or public.est_dirigeant ()
+    or (f = 'bureau' and public.est_dirigeant ())
     or (f = 'communication' and public.est_comm ())
     or (f not in ('bureau', 'communication') and public.dans_categorie (f)));
 $$;
@@ -625,7 +626,8 @@ create policy presences_repondre on public.presences for all to authenticated
          or public.est_responsable (joueur_id) or public.est_moi (joueur_id));
 
 -- Photos des discussions : stockage privé « photos ». Chacun dépose dans son dossier (<id du compte>/…) ;
--- une photo se voit seulement dans la discussion où elle a été envoyée. L'auteur ou un dirigeant la supprime.
+-- une photo se voit seulement par ceux qui lisent la discussion où elle a été envoyée (un dirigeant
+-- ne voit donc pas les photos des catégories dont il n'est pas membre). L'auteur ou un dirigeant la supprime.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('photos', 'photos', false, 3145728, array['image/jpeg'])
 on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
@@ -633,7 +635,7 @@ on conflict (id) do update set public = false, file_size_limit = excluded.file_s
 drop policy if exists photos_lire on storage.objects;
 create policy photos_lire on storage.objects for select to authenticated
   using (bucket_id = 'photos' and ((storage.foldername (name))[1] = auth.uid ()::text
-         or public.est_dirigeant () or public.peut_voir_photo (name)));
+         or public.peut_voir_photo (name)));
 drop policy if exists photos_deposer on storage.objects;
 create policy photos_deposer on storage.objects for insert to authenticated
   with check (bucket_id = 'photos' and (storage.foldername (name))[1] = auth.uid ()::text and public.est_valide ());
