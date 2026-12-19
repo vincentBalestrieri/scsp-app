@@ -212,16 +212,24 @@ language sql stable security definer set search_path = public as $$
     where user_id = auth.uid () and categorie = cat and fonction = 'coach');
 $$;
 
--- Qui lit quel fil : le général pour tous, le bureau pour les dirigeants,
+-- Qui écrit dans quel fil : le général pour tous, le bureau pour les dirigeants,
 -- la communication pour ceux qui ont le droit communication (et les dirigeants),
 -- le fil d'une catégorie pour ses membres (et les dirigeants).
-create or replace function public.peut_lire_fil (f text) returns boolean
+create or replace function public.peut_ecrire_fil (f text) returns boolean
 language sql stable security definer set search_path = public as $$
   select public.est_valide () and (
     f = 'general'
     or public.est_dirigeant ()
     or (f = 'communication' and public.est_comm ())
     or (f not in ('bureau', 'communication') and public.dans_categorie (f)));
+$$;
+
+-- Qui lit quel fil : ceux qui peuvent y écrire, et en plus le droit communication
+-- lit les fils de toutes les catégories (sans y écrire) pour y prendre des infos.
+create or replace function public.peut_lire_fil (f text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.peut_ecrire_fil (f)
+      or (public.est_comm () and f <> 'bureau');
 $$;
 
 -- Une photo du stockage est visible par ceux qui lisent la discussion où elle a été envoyée.
@@ -576,7 +584,7 @@ create policy messages_lire on public.messages for select to authenticated
   using (public.peut_lire_fil (fil));
 drop policy if exists messages_ecrire on public.messages;
 create policy messages_ecrire on public.messages for insert to authenticated
-  with check (user_id = auth.uid () and public.peut_lire_fil (fil)
+  with check (user_id = auth.uid () and public.peut_ecrire_fil (fil)
               and (photo is null or split_part(photo, '/', 1) = auth.uid ()::text));
 drop policy if exists messages_supprimer on public.messages;
 create policy messages_supprimer on public.messages for delete to authenticated

@@ -302,6 +302,12 @@ body.chat main#vue { padding: 0; max-width: none; }
   display: flex; flex-direction: column; gap: .45rem;
   padding: .55rem .6rem calc(.55rem + var(--sb)); background: #fff; border-top: 1px solid var(--ligne);
 }
+/* Discussion lue grâce au droit communication : pas de saisie, une ligne d'explication à la place */
+.lecture-seule {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; margin: 0;
+  padding: .8rem 1rem calc(.8rem + var(--sb)); background: #fff; border-top: 1px solid var(--ligne);
+  color: var(--discret); font-size: .9rem; text-align: center;
+}
 .saisie-ligne { display: flex; gap: .4rem; align-items: flex-end; }
 .saisie textarea { flex: 1; min-height: 44px; max-height: 140px; border-radius: 22px; padding: .6rem .9rem; resize: none; }
 .envoyer { width: 44px; height: 44px; border-radius: 50%; background: var(--rouge); color: #fff; flex: none; }

@@ -184,7 +184,10 @@
   // Droit communication : discussion Communication (posts, affiches), donné par un dirigeant.
   const aDroitComm = (p) => !!p && p.statut === 'valide' && (p.communication || ['dirigeant', 'admin'].includes(p.role));
   const estComm = () => aDroitComm(S.me);
-  const fils = () => ['general', ...(isDir() ? ['bureau'] : []), ...(estComm() ? ['communication'] : []), ...myCats()];
+  // Le droit communication lit aussi les discussions de toutes les catégories (sans y écrire), pour y prendre des infos.
+  const fils = () => ['general', ...(isDir() ? ['bureau'] : []), ...(estComm() ? ['communication'] : []),
+    ...(estComm() && !isDir() ? S.cats.map((c) => c.id) : myCats())];
+  const peutEcrire = (f) => f === 'general' || isDir() || (f === 'communication' ? estComm() : f !== 'bureau' && myCats().includes(f));
 
   const catNom = (id) => (S.cats.find((c) => c.id === id) || {}).nom || id || '';
   const enVeille = (id) => !!(S.cats.find((c) => c.id === id) || {}).en_veille;
@@ -770,7 +773,7 @@
     let h = `<section class="bonjour avec-photo"><div class="bonjour-photo" role="img" aria-label="Le stade de la Moutte"></div>
       <div class="bonjour-texte"><h2>Bonjour ${esc(S.me.prenom)} !</h2><p>${esc(rolesTexte(S.me.id) || "Bienvenue dans l'appli du club.")}</p></div></section>`;
     h += banniereInstall();
-    if (!isDir() && !cats.size) {
+    if (!isDir() && !estComm() && !cats.size) {
       h += `<section class="carte info"><p>Un dirigeant doit encore vous rattacher à une catégorie (joueur, parent ou coach). En attendant, vous avez la discussion Générale et le calendrier du club.</p></section>`;
     }
 
@@ -816,7 +819,7 @@
     }
 
     // Prochains rendez-vous
-    const prochains = S.matchs.filter((m) => m.jour >= t && (isDir() || !m.categorie || cats.has(m.categorie))).slice(0, 6);
+    const prochains = S.matchs.filter((m) => m.jour >= t && (isDir() || estComm() || !m.categorie || cats.has(m.categorie))).slice(0, 6);
     h += `<h3 class="titre-section">Prochains rendez-vous <a class="lien" href="#/calendrier">Tout voir</a></h3>
       <section class="carte liste-matchs">${prochains.map((m) => ligneMatch(m, true)).join('') || '<p class="discret">Rien de prévu pour le moment.</p>'}</section>`;
 
@@ -895,14 +898,14 @@
       titre: filNom(fil),
       action: { href: `#/photos/${enc(fil)}`, label: 'Photos de la discussion', icone: IC.galerie },
       html: `<div class="fil" id="fil" data-fil="${esc(fil)}">${S.msgs[fil] ? filHtml(fil) : '<div class="vide">Chargement…</div>'}</div>
-        <form class="saisie" data-form="message" autocomplete="off">
+        ${!peutEcrire(fil) ? '<p class="lecture-seule">Droit communication : vous lisez cette discussion pour y prendre des infos, sans pouvoir y écrire.</p>' : `<form class="saisie" data-form="message" autocomplete="off">
           <div class="a-envoyer" id="a-envoyer"${S.envoi.liste.length ? '' : ' hidden'}>${aEnvoyerHtml()}</div>
           <div class="saisie-ligne">
             <label class="ic joindre" title="Ajouter des photos">${IC.photo}<input type="file" accept="image/*" multiple data-change="photo-choisie" aria-label="Ajouter des photos"></label>
             <textarea name="texte" rows="1" maxlength="2000" placeholder="Votre message…" aria-label="Votre message"></textarea>
             <button class="ic envoyer" aria-label="Envoyer">${IC.send}</button>
           </div>
-        </form>`,
+        </form>`}`,
       apres: () => { window.scrollTo(0, document.documentElement.scrollHeight); if (S.msgs[fil]) marquerLu(fil); },
     };
   }
