@@ -891,14 +891,28 @@
       || avenir.find((m) => vois(m) && m.equipe === 'Seniors 1')
       || avenir.find(vois) || null;
   }
-  // Trois lettres pour le rond de l'adversaire (pas de logo dans l'appli) : « GANNAT S.C. » donne GAN.
+  // Logos des clubs adverses (docs/logos/<clé>.png, médaillons blancs). La clé est le nom FFF en minuscules,
+  // sans accents ni numéro d'équipe (« ST GERMAIN FOSSES 2 » donne st-germain-fosses), ou l'un de ses mots (« BESSAY C.S. 2 » donne bessay).
+  const LOGOS_ADV = new Set(['abrest', 'allier-sud-foot', 'av-sud-bourbonnais', 'avermes', 'bellenaves', 'bessay', 'billy', 'bouce-sanssat', 'bouchaud', 'bourbon', 'brethon', 'bruyere', 'chantelle', 'chevagnes', 'commentry', 'fclve', 'gannat', 'gf-bm', 'gj-2m', 'grp-haut-cher', 'jaligny', 'lapalisse', 'lapeyrouse', 'louchy', 'm-y-f-03-auvergne', 'malicorne', 'meaulne', 'mercy', 'monetay', 'moulins-yzeure-et', 'spf', 'sporting', 'st-germain-fosses', 'st-yorre-le-vernet', 'targetois', 'trezelles', 'usvbb', 'vallon', 'varennoise', 'vichy-rc']);
+  function logoAdv(nom) {
+    const s = String(nom || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(/-\d+$/, '');
+    if (LOGOS_ADV.has(s)) return `logos/${s}.png`;
+    const mot = s.split('-').find((w) => LOGOS_ADV.has(w));
+    return mot ? `logos/${mot}.png` : '';
+  }
+  // Sans logo connu : trois lettres dans un rond (« GANNAT S.C. » donnerait GAN).
   function initialesAdv(nom) {
     const mot = String(nom || '').split(/\s+/).find((w) => /^[A-Za-zÀ-ÿ'-]{3,}$/.test(w)) || String(nom || '?');
     return mot.replace(/[^A-Za-zÀ-ÿ]/g, '').slice(0, 3).toUpperCase() || '?';
   }
+  function blasonAdv(nom, cls) {
+    const src = logoAdv(nom);
+    return src ? `<img class="${cls} a-logo" src="${src}" alt="">` : `<span class="${cls}" aria-hidden="true">${esc(initialesAdv(nom))}</span>`;
+  }
   function blocProchainMatch(m, convsMatch) {
-    const nous = '<div class="pm-club"><img src="icons/logo.png" alt=""><span>SCSP</span></div>';
-    const eux = `<div class="pm-club"><span class="pm-adv" aria-hidden="true">${esc(initialesAdv(m.adversaire))}</span><span>${esc(m.adversaire || 'Adversaire à préciser')}</span></div>`;
+    const nous = '<div class="pm-club"><img src="logos/scsp.png" alt=""><span>SCSP</span></div>';
+    const eux = `<div class="pm-club">${blasonAdv(m.adversaire, 'pm-adv')}<span>${esc(m.adversaire || 'Adversaire à préciser')}</span></div>`;
     const journee = (String(m.competition || '').match(/journ[ée]e\s*\d+/i) || [''])[0];
     const lieu = m.domicile ? 'À domicile · stade de la Moutte' : `À l'extérieur${m.lieu ? ` · ${lieuCourt(m.lieu)}` : ''}`;
     let bas = '';
@@ -1347,8 +1361,8 @@
     let h = '<section class="carte entete-match">';
     h += `<div class="em-type">${esc(m.type === 'Match' ? m.equipe : titreCourt(m))} ${badgeLieu(m)}</div>`;
     if (m.type === 'Match') {
-      const nous = '<span class="club nous">SCSP</span>';
-      const eux = `<span class="club">${esc(m.adversaire)}</span>`;
+      const nous = '<span class="club nous"><img class="em-logo" src="logos/scsp.png" alt="">SCSP</span>';
+      const eux = `<span class="club">${blasonAdv(m.adversaire, 'em-logo')}${esc(m.adversaire)}</span>`;
       const milieu = scoreHtml(m) || '<span class="vs">VS</span>';
       h += `<div class="em-affiche">${m.domicile ? nous + milieu + eux : eux + milieu + nous}</div>`;
     } else {

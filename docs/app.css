@@ -256,7 +256,9 @@ li.attente .etat { color: var(--orange); }
 .entete-match { background: linear-gradient(rgba(8, 8, 10, .78), rgba(8, 8, 10, .78)), url('images/stade.jpg') 50% 58% / cover no-repeat, #1c1c21; color: #fff; text-align: center; }
 .em-type { font-weight: 650; color: #d0d0d6; font-size: .9rem; margin-bottom: .6rem; }
 .em-affiche { display: flex; align-items: center; justify-content: center; gap: .6rem; margin-bottom: .6rem; }
-.em-affiche .club { flex: 1; font-family: var(--titre); font-size: 1.5rem; letter-spacing: .03em; line-height: 1.05; }
+.em-affiche .club { flex: 1; display: flex; flex-direction: column; align-items: center; gap: .4rem; font-family: var(--titre); font-size: 1.5rem; letter-spacing: .03em; line-height: 1.05; min-width: 0; overflow-wrap: anywhere; }
+.em-logo { width: 58px; height: 58px; object-fit: contain; }
+span.em-logo { border-radius: 50%; background: #ececf1; color: #2a2a30; display: flex; align-items: center; justify-content: center; font-size: 1.35rem; }
 .em-affiche .club.nous { color: #ff5a6e; }
 .em-affiche .vs { font-family: var(--titre); font-size: 1.4rem; color: #9b9ba3; }
 .em-affiche .score { font-size: 1.4rem; background: #fff; color: #0d0d0f; }
@@ -465,6 +467,7 @@ form.carte > h3 ~ h3 { margin-top: 1.1rem; }
 .pm-club > span:last-child { overflow-wrap: anywhere; }
 .pm-club img { width: 66px; height: 66px; object-fit: contain; }
 .pm-adv { width: 62px; height: 62px; margin: 2px 0; border-radius: 50%; background: #ececf1; color: #2a2a30; display: flex; align-items: center; justify-content: center; font-family: var(--titre); font-size: 1.5rem; }
+.pm-club img.pm-adv { width: 66px; height: 66px; margin: 0; background: none; border-radius: 0; }
 .pm-vs { font-family: var(--titre); font-size: 2.5rem; color: var(--accent); padding: 0 .6rem; }
 .pm-date { text-align: center; font-family: var(--titre); font-size: 1.9rem; letter-spacing: .02em; line-height: 1; }
 .pm-date span { color: var(--accent); }
