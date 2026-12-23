@@ -59,7 +59,23 @@
     set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* stockage indisponible */ } },
   };
 
+  /* ---------- Thème clair ou sombre (une touche en haut, choix gardé sur le téléphone) ---------- */
+  const CLE_THEME = 'scsp.theme';
+  const themeActuel = () => (stock.get(CLE_THEME) === 'clair' ? 'clair' : 'sombre');
+  function appliquerTheme(t) {
+    document.documentElement.dataset.theme = t;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', t === 'clair' ? '#ffffff' : '#0f0f10');
+    const b = document.getElementById('bouton-theme');
+    if (b) {
+      const label = t === 'clair' ? 'Passer en thème sombre' : 'Passer en thème clair';
+      b.innerHTML = t === 'clair' ? IC.lune : IC.soleil; b.setAttribute('aria-label', label); b.title = label;
+    }
+  }
+
   const IC = {
+    soleil: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/></svg>',
+    lune: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/></svg>',
     back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
     home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/></svg>',
     chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg>',
@@ -721,11 +737,13 @@
         <img class="logo" src="icons/logo.png" alt="">
         <div class="titres"><div class="t1">SCSP</div><div class="t2" id="titre"></div></div>
         <a class="ic action-haut" id="action-haut" hidden></a>
+        <button type="button" class="ic theme" id="bouton-theme" data-act="theme"></button>
         <a class="moi" href="#/profil" aria-label="Mon profil" id="moi">${esc(initiales())}</a>
       </header>
       <main id="vue"></main>
       <nav class="onglets" id="onglets">${onglets.map(([id, label, ic]) => `<a href="#/${id}" data-onglet="${id}">${ic}<span>${label}</span>${id === 'discussions' ? '<b class="pastille" id="pastille" hidden></b>' : ''}</a>`).join('')}</nav>
       <a class="bulle-idee" id="bulle-idee" href="#/idee" aria-label="Une idée ou un problème ? Écrivez aux administrateurs" title="Une idée ou un problème ?">${IC.idee}</a>`;
+    appliquerTheme(themeActuel());
     majPastilles();
   }
 
@@ -1932,6 +1950,7 @@
   }
 
   const ACT = {
+    theme: () => { const t = themeActuel() === 'clair' ? 'sombre' : 'clair'; stock.set(CLE_THEME, t); appliquerTheme(t); },
     retour: (el) => { if (S.nav > 0 && history.length > 1) history.back(); else location.hash = el.dataset.href || '#/accueil'; },
     recharger: () => location.reload(),
     'pm-aller': (el) => {
@@ -2547,5 +2566,6 @@
     window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
   }
 
+  appliquerTheme(themeActuel());
   demarrer();
 }());
