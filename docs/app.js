@@ -59,6 +59,21 @@
     set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* stockage indisponible */ } },
   };
 
+  /* ---------- Téléphone ---------- */
+  // « 0612345678 » ou « 06.12.34.56.78 » donnent « 06 12 34 56 78 » ; les autres numéros restent tels quels.
+  function normTel(v) {
+    const t = String(v || '').trim();
+    const ch = t.replace(/[\s.\-()]/g, '');
+    if (/^0\d{9}$/.test(ch)) return ch.replace(/(\d{2})(?=\d)/g, '$1 ');
+    if (/^\+33\d{9}$/.test(ch)) return `+33 ${ch.slice(3, 4)} ${ch.slice(4).replace(/(\d{2})(?=\d)/g, '$1 ')}`;
+    return t;
+  }
+  const telValide = (v) => !v || /^\+?[\d\s.\-()]{6,25}$/.test(v) && (v.match(/\d/g) || []).length >= 6;
+  function telLien(uid) {
+    const t = S.coord.get(uid);
+    return t ? `<a class="tel" href="tel:${esc(t.replace(/[^\d+]/g, ''))}">${IC.tel}${esc(t)}</a>` : '';
+  }
+
   /* ---------- Thème clair ou sombre (une touche en haut, choix gardé sur le téléphone) ---------- */
   const CLE_THEME = 'scsp.theme';
   const themeActuel = () => (stock.get(CLE_THEME) === 'clair' ? 'clair' : 'sombre');
@@ -74,6 +89,7 @@
   }
 
   const IC = {
+    tel: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5h3.2l1.6 4.2-2.1 1.4a11 11 0 0 0 5.2 5.2l1.4-2.1 4.2 1.6V17a2.5 2.5 0 0 1-2.7 2.5A15.5 15.5 0 0 1 2.5 6.2 2.5 2.5 0 0 1 5 3.5z"/></svg>',
     soleil: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/></svg>',
     lune: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/></svg>',
     back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -173,7 +189,7 @@
   /* ================= État ================= */
   const S = {
     session: null, me: null, started: false,
-    cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [], entr: [], pres: [], classements: [],
+    cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [], entr: [], pres: [], classements: [], coord: new Map(),
     msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(),
     photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     comptes: null, bureauFiltre: '', importPlan: null, retours: null, retoursVue: 'a-traiter', ideeDepuis: '',
@@ -355,6 +371,10 @@
     adh: async () => { S.adh = await q(sb.from('adhesions').select('user_id,categorie,fonction')); },
     matchs: async () => { S.matchs = await q(sb.from('matchs').select('*,postes_requis').order('jour').order('heure', { nullsFirst: true })); },
     benev: async () => { S.benev = await q(sb.from('benevolat').select('id,match_id,poste,user_id')); },
+    // Téléphones que j'ai le droit de voir (le mien, et selon mes rôles : voir voit_coordonnees dans schema.sql).
+    coord: async () => {
+      try { S.coord = new Map((await q(sb.from('coordonnees').select('user_id,telephone'))).map((c) => [c.user_id, c.telephone])); } catch (e) { S.coord = new Map(); }
+    },
     // Classements FFF : si la table manque encore dans la base, l'appli marche sans eux.
     classements: async () => {
       try { S.classements = await q(sb.from('classements').select('equipe,categorie,competition,lignes,maj_le')); } catch (e) { S.classements = []; }
@@ -1634,13 +1654,13 @@
     const coach = isCoach(cat);
     const joueurs = S.joueurs.filter((j) => j.categorie === cat).sort(byNumNom);
     const membres = S.adh.filter((a) => a.categorie === cat);
-    const coachs = membres.filter((a) => a.fonction === 'coach').map((a) => nomDe(a.user_id));
+    const coachs = membres.filter((a) => a.fonction === 'coach').map((a) => a.user_id);
     let h = `<div class="puces">${cats.map((c) => `<a class="puce${c === cat ? ' on' : ''}${enVeille(c) ? ' veille' : ''}" href="#/equipes/${enc(c)}">${esc(catNom(c))}</a>`).join('')}</div>`;
     if (enVeille(cat)) {
       h += `<section class="carte info"><p><b>${esc(catNom(cat))} en veille</b> : pas d'équipe engagée pour le moment. La catégorie reste prête : discussion, joueurs et calendrier fonctionnent dès qu'elle redémarre.</p>
         ${isAdmin() ? `<button class="btn sec petit" data-act="veille" data-cat="${esc(cat)}" data-val="">Réactiver ${esc(catNom(cat))}</button>` : ''}</section>`;
     }
-    h += `<section class="carte"><h3>Encadrement</h3>${coachs.length ? `<p>${coachs.map(esc).join(', ')}</p>` : '<p class="discret">Aucun coach indiqué.</p>'}</section>`;
+    h += `<section class="carte"><h3>Encadrement</h3>${coachs.length ? `<ul class="liste">${coachs.map((u) => `<li><div class="ligne"><span class="nom">${esc(nomDe(u))}</span>${telLien(u)}</div></li>`).join('')}</ul>` : '<p class="discret">Aucun coach indiqué.</p>'}</section>`;
     const enfants = petits(cat);
     h += `<section class="carte"><h3>${enfants ? 'Enfants' : 'Joueurs'} <span class="compte">${joueurs.length}</span></h3>`;
     if (enfants) h += '<p class="discret">Foot Baby, de 3 à 5 ans : pas de numéro ni de poste, ce sont les parents qui répondent aux séances.</p>';
@@ -1656,7 +1676,7 @@
       for (const [f, label] of groupes) {
         const liste = membres.filter((a) => a.fonction === f).map((a) => ({ a, p: S.profils.get(a.user_id) })).sort((x, y) => byNomP(x.p || {}, y.p || {}));
         if (!liste.length) continue;
-        h += `<p><b>${label}</b></p><ul class="liste">${liste.map(({ a }) => `<li><div class="ligne"><span class="nom">${esc(nomDe(a.user_id))}</span>${f !== 'coach' || isDir() ? `<button class="lien" data-act="retirer-membre" data-user="${a.user_id}" data-cat="${esc(cat)}" data-fonction="${f}">retirer</button>` : ''}</div></li>`).join('')}</ul>`;
+        h += `<p><b>${label}</b></p><ul class="liste">${liste.map(({ a }) => `<li><div class="ligne"><span class="nom">${esc(nomDe(a.user_id))}</span>${telLien(a.user_id)}${f !== 'coach' || isDir() ? `<button class="lien" data-act="retirer-membre" data-user="${a.user_id}" data-cat="${esc(cat)}" data-fonction="${f}">retirer</button>` : ''}</div></li>`).join('')}</ul>`;
       }
       const dispo = comptesValides();
       h += `<div class="ajout"><select aria-label="Compte à ajouter" class="ajout-compte"><option value="">Ajouter un membre…</option>${dispo.map((p) => opt(p.id, nomComplet(p), '')).join('')}</select>
@@ -1685,7 +1705,7 @@
       <button class="btn plein">Enregistrer</button></form>`;
     if (!nouveau) {
       const parents = S.resp.filter((x) => x.joueur_id === j.id);
-      h += `<section class="carte"><h3>Parents</h3><ul class="liste">${parents.map((x) => `<li><div class="ligne"><span class="nom">${esc(nomDe(x.user_id))}</span><button class="lien" data-act="delier" data-joueur="${j.id}" data-user="${x.user_id}">retirer</button></div></li>`).join('') || '<li><div class="ligne discret">Aucun parent lié.</div></li>'}</ul>
+      h += `<section class="carte"><h3>Parents</h3><ul class="liste">${parents.map((x) => `<li><div class="ligne"><span class="nom">${esc(nomDe(x.user_id))}</span>${telLien(x.user_id)}<button class="lien" data-act="delier" data-joueur="${j.id}" data-user="${x.user_id}">retirer</button></div></li>`).join('') || '<li><div class="ligne discret">Aucun parent lié.</div></li>'}</ul>
         <div class="ajout"><select aria-label="Compte du parent"><option value="">Choisir un compte…</option>${comptes.filter((p) => !parents.some((x) => x.user_id === p.id)).map((p) => opt(p.id, nomComplet(p), '')).join('')}</select>
         <button class="btn sec" data-act="lier-parent" data-joueur="${j.id}">Lier</button></div>
         <p class="discret">Le parent pourra répondre aux convocations et verra la discussion ${esc(catNom(j.categorie))}.</p></section>
@@ -1796,7 +1816,7 @@
     const gereStatut = !moi && (isAdmin() || c.role === 'membre');
     const gereRole = !moi && isAdmin();
     const roles = rolesTexte(c.id);
-    let h = `<section class="carte"><h3>${esc(nomComplet(c))}</h3><p>${esc(c.email)}</p>
+    let h = `<section class="carte"><h3>${esc(nomComplet(c))}</h3><p>${esc(c.email)}${S.coord.get(c.id) ? `<br>${telLien(c.id)}` : ''}</p>
       ${c.demande ? `<blockquote>${esc(c.demande)}</blockquote>` : ''}<p class="discret">Inscrit le ${esc(fDate.format(new Date(c.cree_le)))}</p>
       <p class="roles-resume"><b>Rôles :</b> ${roles ? roles.split(' · ').map((x) => `<span class="tag">${esc(x)}</span>`).join(' ') : '<span class="discret">aucun pour l\'instant</span>'}</p></section>
       <form class="carte" data-form="compte" data-id="${c.id}">
@@ -1921,9 +1941,15 @@
   /* ---------- Profil ---------- */
   function vueProfil() {
     const u = S.session.user;
-    let h = `<section class="carte"><h3>${esc(nomComplet(S.me))}</h3><p>${esc(u.email)}</p><p class="discret">${esc(rolesTexte(S.me.id) || "Pas encore rattaché à une catégorie.")}</p></section>
-      <form class="carte" data-form="profil"><h3>Mon nom</h3><div class="deux"><label class="champ"><span>Prénom</span><input name="prenom" required maxlength="60" value="${esc(S.me.prenom)}"></label>
-      <label class="champ"><span>Nom</span><input name="nom" required maxlength="60" value="${esc(S.me.nom)}"></label></div><button class="btn sec">Enregistrer</button></form>`;
+    const tel = S.coord.get(S.me.id) || '';
+    let h = `<section class="carte"><h3>${esc(nomComplet(S.me))}</h3><p>${esc(u.email)}${tel ? `<br>${esc(tel)}` : ''}</p><p class="discret">${esc(rolesTexte(S.me.id) || "Pas encore rattaché à une catégorie.")}</p></section>
+      <form class="carte" data-form="profil"><h3>Mes coordonnées</h3><div class="deux"><label class="champ"><span>Prénom</span><input name="prenom" required maxlength="60" value="${esc(S.me.prenom)}" autocomplete="given-name"></label>
+      <label class="champ"><span>Nom</span><input name="nom" maxlength="60" value="${esc(S.me.nom)}" autocomplete="family-name"></label></div>
+      <label class="champ"><span>Email</span><input type="email" value="${esc(u.email)}" disabled aria-describedby="aide-email"></label>
+      <p class="discret petit-aide" id="aide-email">L'email sert à se connecter. Pour le changer, demandez à un dirigeant.</p>
+      <label class="champ"><span>Téléphone (facultatif)</span><input type="tel" name="telephone" maxlength="25" inputmode="tel" autocomplete="tel" placeholder="06 12 34 56 78" value="${esc(tel)}" aria-describedby="aide-tel"></label>
+      <p class="discret petit-aide" id="aide-tel">Visible des dirigeants et des coachs de vos catégories. Si vous êtes coach, les joueurs et les parents de vos équipes le voient aussi.</p>
+      <button class="btn sec">Enregistrer</button></form>`;
     const autonome = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
     if (!autonome) {
       h += `<section class="carte"><h3>Installer l'appli</h3>
@@ -1935,7 +1961,7 @@
       <label class="champ"><span>Nouveau mot de passe (8 caractères minimum)</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
       <button class="btn sec">Changer</button></form>
       <section class="carte"><h3>Mes données</h3>
-      <p class="discret">Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Les discussions d'une catégorie ne sont lues que par ses membres, et par les quelques personnes qui ont le droit communication (en lecture seule). Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.</p>
+      <p class="discret">Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Votre téléphone, si vous le donnez, est visible des dirigeants et des coachs de vos catégories (et des membres de vos équipes si vous êtes coach). Les discussions d'une catégorie ne sont lues que par ses membres, et par les quelques personnes qui ont le droit communication (en lecture seule). Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.</p>
       <div class="boutons"><button class="btn sec" data-act="deconnexion">Se déconnecter</button><button class="btn danger" data-act="suppr-compte">Supprimer mon compte</button></div></section>
       <p class="version">Appli SCSP v${VERSION} · Ensemble, tout devient possible</p>`;
     return { titre: 'Mon profil', html: h };
@@ -2447,10 +2473,17 @@
       });
     },
     profil: (f) => busy(f, async () => {
+      const tel = normTel(f.elements.telephone.value);
+      if (!telValide(tel)) { toast('Numéro de téléphone incomplet ou mal écrit.', 'err'); f.elements.telephone.focus(); return; }
       const row = { prenom: f.elements.prenom.value.trim(), nom: f.elements.nom.value.trim() };
       await q(sb.from('profils').update(row).eq('id', S.me.id));
-      await reload('profils');
-      toast('Nom enregistré');
+      const avant = S.coord.get(S.me.id) || '';
+      if (tel !== avant) {
+        if (tel) await q(sb.from('coordonnees').upsert({ user_id: S.me.id, telephone: tel, maj_le: new Date().toISOString() }, { onConflict: 'user_id' }));
+        else await q(sb.from('coordonnees').delete().eq('user_id', S.me.id));
+      }
+      await reload('profils', 'coord');
+      toast('Coordonnées enregistrées');
       rendu();
     }),
     mdp: (f) => busy(f, async () => {

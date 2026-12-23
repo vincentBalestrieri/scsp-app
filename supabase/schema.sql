@@ -182,6 +182,14 @@ create table if not exists public.classements (
   maj_le timestamptz not null default now()
 );
 
+-- Coordonnées : le téléphone de chaque compte, facultatif, saisi par la personne dans « Mon profil » (Vince, 23/12).
+-- Rangé à part des profils, que tout le club lit : ici seules quelques personnes le voient (voir voit_coordonnees).
+create table if not exists public.coordonnees (
+  user_id uuid primary key default auth.uid () references public.profils (id) on delete cascade,
+  telephone text not null check (char_length(telephone) between 1 and 25),
+  maj_le timestamptz not null default now()
+);
+
 -- ---------- Accès de l'API ----------
 -- Donné explicitement : le projet n'ouvre pas les nouvelles tables à l'API automatiquement.
 -- Ce que chacun peut voir ou modifier est ensuite limité par les règles (RLS) plus bas.
@@ -189,7 +197,7 @@ grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on
   public.categories, public.profils, public.adhesions, public.joueurs, public.responsables,
   public.matchs, public.convocations, public.benevolat, public.messages,
-  public.entrainements, public.presences, public.retours, public.classements
+  public.entrainements, public.presences, public.retours, public.classements, public.coordonnees
   to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
@@ -231,6 +239,17 @@ language sql stable security definer set search_path = public as $$
   select public.est_valide () and exists (
     select 1 from public.adhesions
     where user_id = auth.uid () and categorie = cat and fonction = 'coach');
+$$;
+
+-- Qui voit le téléphone d'un compte : la personne elle-même, les dirigeants, les coachs des catégories
+-- dont elle est membre, et les membres des catégories qu'elle encadre (pour joindre son coach).
+create or replace function public.voit_coordonnees (u uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.est_valide () and (
+    u = auth.uid ()
+    or public.est_dirigeant ()
+    or exists (select 1 from public.adhesions a where a.user_id = u and public.est_coach (a.categorie))
+    or exists (select 1 from public.adhesions a where a.user_id = u and a.fonction = 'coach' and public.dans_categorie (a.categorie)));
 $$;
 
 -- Qui écrit dans quel fil : le général pour tous, le bureau pour les dirigeants,
@@ -508,6 +527,7 @@ alter table public.entrainements enable row level security;
 alter table public.presences enable row level security;
 alter table public.retours enable row level security;
 alter table public.classements enable row level security;
+alter table public.coordonnees enable row level security;
 
 -- Catégories
 drop policy if exists categories_lire on public.categories;
@@ -556,6 +576,14 @@ drop policy if exists responsables_gerer on public.responsables;
 create policy responsables_gerer on public.responsables for all to authenticated
   using (public.est_dirigeant () or public.coach_du_joueur (joueur_id))
   with check (public.est_dirigeant () or public.coach_du_joueur (joueur_id));
+
+-- Coordonnées : lues selon voit_coordonnees ; chacun écrit ou efface seulement son propre numéro.
+drop policy if exists coordonnees_lire on public.coordonnees;
+create policy coordonnees_lire on public.coordonnees for select to authenticated
+  using (public.voit_coordonnees (user_id));
+drop policy if exists coordonnees_gerer on public.coordonnees;
+create policy coordonnees_gerer on public.coordonnees for all to authenticated
+  using (user_id = auth.uid ()) with check (user_id = auth.uid ());
 
 -- Classements : tout le club les voit ; les dirigeants les mettent à jour.
 drop policy if exists classements_lire on public.classements;
