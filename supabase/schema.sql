@@ -172,6 +172,16 @@ create table if not exists public.retours (
   cree_le timestamptz not null default now()
 );
 
+-- Classements FFF : un par équipe (« Seniors 1 », « U13 2 »…), recopiés de la FFF avec le calendrier
+-- (supabase/classements.sql). lignes = [{rang, equipe, pts, j, g, n, p, f, pen, bp, bc}, …] dans l'ordre FFF.
+create table if not exists public.classements (
+  equipe text primary key,
+  categorie text references public.categories (id),
+  competition text not null default '',
+  lignes jsonb not null default '[]'::jsonb check (jsonb_typeof(lignes) = 'array'),
+  maj_le timestamptz not null default now()
+);
+
 -- ---------- Accès de l'API ----------
 -- Donné explicitement : le projet n'ouvre pas les nouvelles tables à l'API automatiquement.
 -- Ce que chacun peut voir ou modifier est ensuite limité par les règles (RLS) plus bas.
@@ -179,7 +189,7 @@ grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on
   public.categories, public.profils, public.adhesions, public.joueurs, public.responsables,
   public.matchs, public.convocations, public.benevolat, public.messages,
-  public.entrainements, public.presences, public.retours
+  public.entrainements, public.presences, public.retours, public.classements
   to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
@@ -497,6 +507,7 @@ alter table public.messages enable row level security;
 alter table public.entrainements enable row level security;
 alter table public.presences enable row level security;
 alter table public.retours enable row level security;
+alter table public.classements enable row level security;
 
 -- Catégories
 drop policy if exists categories_lire on public.categories;
@@ -545,6 +556,14 @@ drop policy if exists responsables_gerer on public.responsables;
 create policy responsables_gerer on public.responsables for all to authenticated
   using (public.est_dirigeant () or public.coach_du_joueur (joueur_id))
   with check (public.est_dirigeant () or public.coach_du_joueur (joueur_id));
+
+-- Classements : tout le club les voit ; les dirigeants les mettent à jour.
+drop policy if exists classements_lire on public.classements;
+create policy classements_lire on public.classements for select to authenticated
+  using (public.est_valide ());
+drop policy if exists classements_gerer on public.classements;
+create policy classements_gerer on public.classements for all to authenticated
+  using (public.est_dirigeant ()) with check (public.est_dirigeant ());
 
 -- Matchs : tout le club voit le calendrier ; coachs et dirigeants le modifient.
 drop policy if exists matchs_lire on public.matchs;

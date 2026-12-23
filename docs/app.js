@@ -157,7 +157,7 @@
   /* ================= État ================= */
   const S = {
     session: null, me: null, started: false,
-    cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [], entr: [], pres: [],
+    cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [], entr: [], pres: [], classements: [],
     msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(),
     photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     comptes: null, bureauFiltre: '', importPlan: null, retours: null, retoursVue: 'a-traiter', ideeDepuis: '',
@@ -339,6 +339,10 @@
     adh: async () => { S.adh = await q(sb.from('adhesions').select('user_id,categorie,fonction')); },
     matchs: async () => { S.matchs = await q(sb.from('matchs').select('*,postes_requis').order('jour').order('heure', { nullsFirst: true })); },
     benev: async () => { S.benev = await q(sb.from('benevolat').select('id,match_id,poste,user_id')); },
+    // Classements FFF : si la table manque encore dans la base, l'appli marche sans eux.
+    classements: async () => {
+      try { S.classements = await q(sb.from('classements').select('equipe,categorie,competition,lignes,maj_le')); } catch (e) { S.classements = []; }
+    },
     conv: async () => { S.conv = await q(sb.from('convocations').select('match_id,joueur_id,reponse,repondu_par,repondu_le')); },
     joueurs: async () => { S.joueurs = await q(sb.from('joueurs').select('id,categorie,prenom,nom,numero,poste,compte')); },
     resp: async () => { S.resp = await q(sb.from('responsables').select('joueur_id,user_id')); },
@@ -689,6 +693,7 @@
     entrainement: { onglet: 'calendrier', retour: '#/calendrier', vue: vueFormSeance, form: true },
     'modif-seance': { onglet: 'calendrier', retour: 'seance', vue: vueFormSeance, form: true },
     match: { onglet: 'calendrier', retour: '#/calendrier', vue: vueMatch },
+    classement: { onglet: 'accueil', retour: '#/accueil', vue: vueClassement },
     convoquer: { onglet: 'calendrier', retour: 'match', vue: vueConvoquer, form: true },
     modifier: { onglet: 'calendrier', retour: 'match', vue: vueFormMatch, form: true },
     nouveau: { onglet: 'calendrier', retour: '#/calendrier', vue: vueFormMatch, form: true },
@@ -843,6 +848,13 @@
       }
     }
 
+    // Classements FFF de mes équipes (tous pour les dirigeants et la communication), celle du prochain match en tête.
+    const cls = classementsTries(pms[0] && pms[0].categorie).filter((c) => isDir() || estComm() || cats.has(c.categorie));
+    if (cls.length) {
+      h += `<h3 class="titre-section">Classements</h3>
+        <section class="cl-defil${cls.length === 1 ? ' seul' : ''}" aria-label="Classements FFF de nos équipes">${cls.map(carteClassement).join('')}</section>`;
+    }
+
     // Prochains rendez-vous
     const prochains = S.matchs.filter((m) => m.jour >= t && (isDir() || estComm() || !m.categorie || cats.has(m.categorie))).slice(0, 6);
     h += `<h3 class="titre-section">Prochains rendez-vous <a class="lien" href="#/calendrier">Tout voir</a></h3>
@@ -969,6 +981,36 @@
       <div class="pm-date">${esc(jourLong(m.jour))}${m.heure ? ` · <span>${hm(m.heure)}</span>` : ''}</div>
       <div class="pm-lieu">${esc(lieu)}${m.rdv ? ` · RDV ${hm(m.rdv)}` : ''}</div>
       ${bas}</div></section>`;
+  }
+  /* ---------- Classements FFF (demande de Vince, 23/12) ---------- */
+  // Notre ligne : « ST POURCAIN S.C. », « ST POURCAIN S.C. 2 », « ST POURCAIN S.C. 15 » (U15 féminines)…
+  const estNous = (nom) => /^ST[\s.-]+POURCAIN\b/i.test(String(nom || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim());
+  const ligneNous = (c) => (c.lignes || []).find((l) => estNous(l.equipe));
+  const rangTexte = (r) => (r === 1 ? '1<sup>er</sup>' : `${r}<sup>e</sup>`);
+  const compCourte = (s) => String(s || '').replace(/Départemental\s*(\d)/g, 'D$1');
+  const ecartButs = (l) => { const d = (l.bp || 0) - (l.bc || 0); return d > 0 ? `+${d}` : d < 0 ? `−${-d}` : '0'; };
+  const rangEquipe = (e) => (/\s2$|F8$/.test(String(e)) ? 2 : 1); // équipe 1 avant la 2, F11 avant F8
+  // Ordre : la catégorie mise en avant, puis mes catégories, puis les autres (ordre du club), équipe 1 d'abord.
+  function classementsTries(catEnTete) {
+    const miennes = new Set(adhDe(S.me.id).map((a) => a.categorie));
+    const ordre = new Map(S.cats.map((c, i) => [c.id, i]));
+    const cle = (c) => [c.categorie === catEnTete ? 0 : miennes.has(c.categorie) ? 1 : 2, ordre.has(c.categorie) ? ordre.get(c.categorie) : 99, rangEquipe(c.equipe)];
+    return S.classements.filter(ligneNous).sort((a, b) => {
+      const x = cle(a), y = cle(b);
+      return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || String(a.equipe).localeCompare(String(b.equipe), 'fr', { numeric: true });
+    });
+  }
+  // Carte de l'accueil : notre place, et l'équipe juste devant et juste derrière nous.
+  function carteClassement(c) {
+    const lg = c.lignes;
+    const nous = ligneNous(c);
+    const i = lg.indexOf(nous);
+    const debut = Math.max(0, Math.min(i - 1, lg.length - 3));
+    return `<a class="cl-carte" href="#/classement/${enc(c.equipe)}" aria-label="Classement ${esc(c.equipe)} : ${nous.rang === 1 ? '1er' : `${nous.rang}e`} sur ${lg.length}">
+      <div class="cl-haut"><b>${esc(c.equipe)}</b><span class="cl-rang">${rangTexte(nous.rang)}<small>/${lg.length}</small></span></div>
+      <div class="cl-comp">${esc(compCourte(c.competition))}</div>
+      <ol class="cl-mini">${lg.slice(debut, debut + 3).map((l) => `<li${l === nous ? ' class="nous"' : ''}><span class="r">${l.rang}</span><span class="n">${esc(l.equipe)}</span><span class="p">${l.pts}</span></li>`).join('')}</ol>
+      <div class="cl-bas">${pluriel(nous.pts, 'pt')} · ${pluriel(nous.j, 'match')} · ${nous.g} V ${nous.n} N ${nous.p} D</div></a>`;
   }
   // Une séance de la semaine, en carte (accueil) : on répond sans ouvrir la fiche.
   function carteSeance(e) {
@@ -1391,6 +1433,30 @@
   }
 
   /* ---------- Fiche match ---------- */
+  /* ---------- Classement complet d'une équipe ---------- */
+  function vueClassement(r) {
+    const tous = classementsTries(null);
+    const c = tous.find((x) => x.equipe === r.a) || tous[0];
+    if (!c) return { titre: 'Classement', html: '<div class="vide">Pas encore de classement pour nos équipes.</div>' };
+    const lg = c.lignes;
+    const nous = ligneNous(c);
+    let h = `<div class="puces">${tous.map((x) => `<a class="puce${x === c ? ' on' : ''}" href="#/classement/${enc(x.equipe)}">${esc(x.equipe)}</a>`).join('')}</div>`;
+    h += `<section class="carte cl-entete"><div><div class="cl-eq">${esc(c.equipe)}</div><div class="discret">${esc(c.competition)}</div></div>
+      <div class="cl-place"><b>${rangTexte(nous.rang)}</b><span>sur ${lg.length} · ${pluriel(nous.pts, 'pt')}</span></div></section>`;
+    h += `<section class="carte cl-table"><table>
+      <thead><tr><th class="r" scope="col">#</th><th class="n" scope="col">Équipe</th><th scope="col" title="Points">Pts</th><th scope="col" title="Matchs joués">J</th><th scope="col" title="Victoires">V</th><th scope="col" title="Nuls">N</th><th scope="col" title="Défaites">D</th><th scope="col" title="Différence de buts">Diff</th></tr></thead>
+      <tbody>${lg.map((l) => `<tr${l === nous ? ' class="nous"' : ''}><td class="r">${l.rang}</td>
+        <td class="n"><span class="cl-club">${l === nous ? '<img class="cl-logo" src="logos/scsp.png" alt="">' : blasonAdv(l.equipe, 'cl-logo')}<span>${esc(l.equipe)}</span></span></td>
+        <td class="pts">${l.pts}</td><td>${l.j}</td><td>${l.g}</td><td>${l.n}</td><td>${l.p}</td><td>${ecartButs(l)}</td></tr>`).join('')}</tbody></table></section>`;
+    const notes = [
+      ...lg.filter((l) => l.f > 0).map((l) => `${esc(l.equipe)} : ${pluriel(l.f, 'forfait')}`),
+      ...lg.filter((l) => l.pen > 0).map((l) => `${esc(l.equipe)} : ${pluriel(l.pen, 'point')} de pénalité`),
+    ];
+    const maj = c.maj_le ? ` au ${fDate.format(new Date(c.maj_le))}` : '';
+    h += `<p class="discret cl-note">Classement de la FFF${maj}, sous réserve d'homologation.${notes.length ? `<br>${notes.join(' · ')}.` : ''}</p>`;
+    return { titre: 'Classement', html: h };
+  }
+
   function vueMatch(r) {
     const m = parId(S.matchs, r.a);
     if (!m) return { titre: 'Match', html: '<div class="vide">Ce match n\'existe plus.</div>' };

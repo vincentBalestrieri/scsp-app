@@ -1,4 +1,4 @@
--- Calendrier FFF du S.C. St Pourcinois (décembre 2026 à mai 2027), lu sur epreuves.fff.fr le 16/12/2026, rafraîchi le 18/12/2026 et le 22/12/2026.
+-- Calendrier FFF du S.C. St Pourcinois (décembre 2026 à mai 2027), lu sur epreuves.fff.fr le 16/12/2026, rafraîchi le 18/12/2026, le 22/12/2026 et le 23/12/2026.
 -- Peut être relancé : les matchs déjà présents sont mis à jour (clé « fff »).
 insert into public.matchs (fff, type, categorie, equipe, adversaire, domicile, competition, jour, heure, lieu, arbitre_designe, buts_pour, buts_contre, note)
 values
@@ -20,7 +20,7 @@ values
 ('/competition/match/80707635-s-c-st-pourcinois-u-s-vallonnaise', 'Match', 'U15', 'U15', 'VALLON U. S.', true, 'U15 DEPARTEMENTAL 2 - U15 - U14 Journée 6', '2026-12-12', '15:00', 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE', false, 2, 3, ''),
 ('/competition/match/78793555-s-c-st-pourcinois-sporting-club-creuzier-le-neuf-portugal', 'Match', 'Seniors', 'Seniors 1', 'SPORTING PORTUGAL', true, 'DEPARTEMENTAL 3 GREEN BATI - Senior Journée 10', '2026-12-12', '20:00', 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE', false, 1, 3, ''),
 ('/competition/match/56111306-s-c-st-pourcinois-saligny-pierrefitte-foot', 'Match', 'Seniors', 'Seniors 2', 'SPF', true, 'DEPARTEMENTAL 4 - Senior Journée 10', '2026-12-13', '15:00', 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE', false, 1, 5, ''),
-('/competition/match/56109396-s-c-gannatois-s-c-st-pourcinois', 'Match', 'Seniors', 'Seniors 1', 'GANNAT S.C.', false, 'DEPARTEMENTAL 3 GREEN BATI - Senior Journée 8', '2026-12-19', '19:00', 'CENTRE OMNISPORT DE BELLENAVES, 4 RUE DE LA REBONDINE, 03330 BELLENAVES', true, null, null, ''),
+('/competition/match/56109396-s-c-gannatois-s-c-st-pourcinois', 'Match', 'Seniors', 'Seniors 1', 'GANNAT S.C.', false, 'DEPARTEMENTAL 3 GREEN BATI - Senior Journée 8', '2026-12-19', '19:00', 'CENTRE OMNISPORT DE BELLENAVES, 4 RUE DE LA REBONDINE, 03330 BELLENAVES', true, 4, 0, ''),
 ('plateau:2027-01-10:U13', 'Tournoi', 'U13', 'U13', 'AVENIR SUD BOURBONNAIS, R.C. DE VICHY, S.C. GANNATOIS', true, 'Futsal U13 - Tour 1 - Poule K', '2027-01-10', '09:00', 'GYMNASE JOSEPH VINCENT, CHAMP DE FOIRE, 03500 ST POURCAIN SUR SIOULE', false, null, null, 'Le SCSP organise ce tournoi.'),
 ('plateau:2027-01-10:Seniors F11', 'Tournoi', 'Seniors F', 'Seniors F11', 'JALIGNY VAUMAS FOOT', false, 'Futsal Féminines Seniors - Tour 1 - Poule E', '2027-01-10', '09:00', 'GYMNASE DE JALIGNY, 5 RUE DU STADE, 03220 JALIGNY SUR BESBRE', false, null, null, ''),
 ('plateau:2027-01-10:U13 2', 'Tournoi', 'U13', 'U13 2', 'USVBB, R.C. DE VICHY, S.C.AM. CUSSETOIS', true, 'Futsal U13 - Tour 1 - Poule M', '2027-01-10', '10:30', 'GYMNASE JOSEPH VINCENT, CHAMP DE FOIRE, 03500 ST POURCAIN SUR SIOULE', false, null, null, 'Organisé par l''USVBB, au gymnase Joseph Vincent.'),

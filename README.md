@@ -19,11 +19,12 @@ une seule appli pour les joueurs, les parents, les coachs et les dirigeants.
 | `docs/config.js` | Adresse et clé publique (« publishable ») du projet Supabase |
 | `supabase/schema.sql` | Tables, droits (Row Level Security), règles des bénévoles |
 | `supabase/calendrier.sql` | Calendrier FFF 2026-2027 (déc. 2026 à mai 2027) |
+| `supabase/classements.sql` | Classements FFF de chaque équipe, mis à jour avec le calendrier |
 
 ## Mise en place
 
 1. **Supabase** (région West EU, Paris) : dans l'éditeur SQL, exécuter `supabase/schema.sql`,
-   puis `supabase/calendrier.sql`. Les deux scripts peuvent être relancés sans perte de données.
+   puis `supabase/calendrier.sql` et `supabase/classements.sql`. Les scripts peuvent être relancés sans perte de données.
 2. **Authentication > Sign In / Providers > Email** : désactiver « Confirm email »
    (les comptes sont validés par un dirigeant dans l'appli).
 3. **Authentication > URL Configuration** : mettre l'adresse GitHub Pages de l'appli dans « Site URL »

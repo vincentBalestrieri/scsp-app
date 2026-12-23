@@ -502,3 +502,49 @@ form.carte > h3 ~ h3 { margin-top: 1.1rem; }
 .cs-pres { display: flex; flex-direction: column; gap: .3rem; }
 .cs-pres > span { font-size: .8rem; color: var(--discret); }
 .cs-pres .rep { display: grid; grid-template-columns: 1fr 1fr; }
+
+/* ---------- Classements FFF : cartes de l'accueil et page complète (demande de Vince, 23/12) ---------- */
+.cl-defil { display: flex; gap: .6rem; overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 0 .4rem; margin: 0 0 .5rem; scrollbar-width: thin; }
+.cl-carte { flex: 0 0 min(80%, 280px); scroll-snap-align: start; background: var(--carte); border-radius: 18px; padding: .8rem .85rem .75rem; display: flex; flex-direction: column; gap: .35rem; color: var(--texte); }
+.cl-defil.seul .cl-carte { flex-basis: 100%; }
+.cl-haut { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; }
+.cl-haut b { font-family: var(--titre); font-weight: 400; font-size: 1.4rem; letter-spacing: .03em; line-height: 1.05; }
+.cl-rang { font-family: var(--titre); font-size: 2rem; line-height: .85; color: var(--accent); white-space: nowrap; }
+.cl-rang sup, .cl-place sup { font-family: system-ui, sans-serif; font-weight: 700; font-size: .38em; vertical-align: 1.15em; margin-left: .04em; }
+.cl-rang small { font-size: .55em; color: var(--discret); margin-left: .12em; }
+.cl-comp { font-size: .78rem; color: var(--discret); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cl-mini { list-style: none; margin: .15rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.cl-mini li { display: grid; grid-template-columns: 1.3rem 1fr auto; gap: .45rem; align-items: center; font-size: .78rem; padding: .3rem .5rem; border-radius: 8px; background: var(--carte-2); }
+.cl-mini .r { color: var(--discret); font-weight: 700; text-align: right; }
+.cl-mini .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.cl-mini .p { font-weight: 800; font-variant-numeric: tabular-nums; }
+.cl-mini li.nous { background: var(--rouge); color: #fff; }
+.cl-mini li.nous .r { color: #fff; }
+.cl-bas { font-size: .78rem; color: #c9c9d1; margin-top: .1rem; }
+a.puce { display: inline-block; text-decoration: none; }
+.cl-entete { display: flex; justify-content: space-between; align-items: center; gap: .8rem; }
+.cl-eq { font-family: var(--titre); font-size: 1.9rem; line-height: 1; letter-spacing: .03em; margin-bottom: .15rem; }
+.cl-place { display: flex; flex-direction: column; align-items: center; flex: none; }
+.cl-place b { font-family: var(--titre); font-weight: 400; font-size: 2.7rem; line-height: .9; color: var(--accent); }
+.cl-place span { font-size: .75rem; color: var(--discret); white-space: nowrap; }
+.cl-table { padding: .3rem .35rem; }
+.cl-table table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.cl-table th { font-size: .68rem; font-weight: 700; color: var(--discret); text-transform: uppercase; padding: .4rem .1rem; text-align: center; width: 1.5rem; }
+.cl-table th.r { width: 1.45rem; }
+.cl-table th.n { width: auto; text-align: left; padding-left: .2rem; }
+.cl-table th:nth-child(3) { width: 1.9rem; }
+.cl-table th:last-child { width: 2.2rem; }
+.cl-table td { padding: .45rem .1rem; text-align: center; border-top: 1px solid var(--ligne); }
+.cl-table td.r { color: var(--discret); font-weight: 700; }
+.cl-table td.n { text-align: left; padding-left: .2rem; }
+.cl-table td.pts { font-weight: 800; }
+.cl-club { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+.cl-club > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .76rem; font-weight: 600; }
+.cl-logo { width: 22px; height: 22px; flex: none; object-fit: contain; }
+span.cl-logo { border-radius: 50%; background: #ececf1; color: #2a2a30; display: inline-flex; align-items: center; justify-content: center; font-size: .5rem; font-weight: 800; }
+.cl-table tr.nous td { background: var(--rouge); color: #fff; border-top-color: transparent; }
+.cl-table tr.nous + tr td { border-top-color: transparent; }
+.cl-table tr.nous td:first-child { border-radius: 10px 0 0 10px; }
+.cl-table tr.nous td:last-child { border-radius: 0 10px 10px 0; }
+.cl-note { font-size: .78rem; margin: .2rem .3rem 1rem; }
+@media (max-width: 350px) { .cl-table th:nth-child(n+5):nth-child(-n+7), .cl-table td:nth-child(n+5):nth-child(-n+7) { display: none; } }
