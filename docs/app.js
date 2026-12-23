@@ -793,11 +793,13 @@
       .map((c) => ({ c, m: parId(S.matchs, c.match_id), j: parId(S.joueurs, c.joueur_id) }))
       .filter((x) => x.m && x.j && x.m.jour >= t)
       .sort((a, b) => cmpMatch(a.m, b.m));
-    // « Soir de match » : le prochain match qui me concerne, en grand sur la photo du stade
-    const pm = prochainMatch(t, cats, toutesConvs);
+    // « Soir de match » : le prochain match qui me concerne, en grand sur la photo du stade,
+    // puis celui des autres équipes de la même catégorie (équipe 2…), en glissant à gauche ou à droite.
+    const pms = prochainsMatchs(t, cats, toutesConvs);
+    const idsHero = new Set(pms.map((m) => m.id));
     const roles = esc(rolesTexte(S.me.id) || "Bienvenue dans l'appli du club.");
-    let h = pm
-      ? `<section class="salut"><span class="salut-club">SCSP Football</span><h2>Bonjour ${esc(S.me.prenom)}</h2><p>${roles}</p></section>${blocProchainMatch(pm, toutesConvs.filter((x) => x.m.id === pm.id))}`
+    let h = pms.length
+      ? `<section class="salut"><span class="salut-club">SCSP Football</span><h2>Bonjour ${esc(S.me.prenom)}</h2><p>${roles}</p></section>${carrouselMatchs(pms, toutesConvs)}`
       : `<section class="bonjour avec-photo"><div class="bonjour-photo" role="img" aria-label="Le stade de la Moutte"></div>
       <div class="bonjour-texte"><h2>Bonjour ${esc(S.me.prenom)} !</h2><p>${roles}</p></div></section>`;
     h += banniereInstall();
@@ -805,7 +807,7 @@
       h += `<section class="carte info"><p>Un dirigeant doit encore vous rattacher à une catégorie (joueur, parent ou coach). En attendant, vous avez la discussion Générale et le calendrier du club.</p></section>`;
     }
 
-    const convs = toutesConvs.filter((x) => !pm || x.m.id !== pm.id);
+    const convs = toutesConvs.filter((x) => !idsHero.has(x.m.id));
     if (convs.length) {
       h += '<h3 class="titre-section">Convocations</h3>';
       for (const { c, m, j } of convs) {
@@ -827,7 +829,7 @@
     // Coachs : matchs à convoquer dans les 10 jours
     const mesCoach = new Set(coachStrict());
     if (mesCoach.size) {
-      const aConvoquer = S.matchs.filter((m) => m.categorie && mesCoach.has(m.categorie) && m.jour >= t && m.jour <= addDays(t, 10) && (!pm || m.id !== pm.id));
+      const aConvoquer = S.matchs.filter((m) => m.categorie && mesCoach.has(m.categorie) && m.jour >= t && m.jour <= addDays(t, 10) && !idsHero.has(m.id));
       if (aConvoquer.length) {
         h += '<h3 class="titre-section">Mes équipes</h3><section class="carte">';
         for (const m of aConvoquer) {
@@ -875,7 +877,7 @@
         <span class="discret">${esc(titreCourt(m))} ${esc(adversaireTexte(m))}</span></div></a>`).join('')}</section>`;
     }
     h += carteLiensClub();
-    return { titre: 'Accueil', html: h };
+    return { titre: 'Accueil', html: h, apres: activerCarrousel };
   }
 
   // Le prochain match à mettre en avant : celui d'une convocation, sinon d'une équipe que j'encadre, sinon de mes catégories.
@@ -890,6 +892,41 @@
     return avenir.find((m) => mesCoach.has(m.categorie))
       || avenir.find((m) => vois(m) && m.equipe === 'Seniors 1')
       || avenir.find(vois) || null;
+  }
+  // Le match mis en avant, puis le prochain match de chaque autre équipe de sa catégorie (Seniors 2, U13 2, Seniors F8…).
+  function prochainsMatchs(t, cats, convs) {
+    const pm = prochainMatch(t, cats, convs);
+    if (!pm) return [];
+    if (!pm.categorie) return [pm];
+    const horizon = addDays(t, 90); // plus large que pour le premier bloc : la trêve peut être longue
+    const autres = [];
+    S.matchs.filter((m) => m.type === 'Match' && m.categorie === pm.categorie && m.equipe !== pm.equipe && m.jour >= t && m.jour <= horizon)
+      .sort(cmpMatch).forEach((m) => { if (!autres.some((x) => x.equipe === m.equipe)) autres.push(m); });
+    autres.sort((a, b) => String(a.equipe || '').localeCompare(String(b.equipe || ''), 'fr', { numeric: true }));
+    return [pm, ...autres];
+  }
+  // Plusieurs équipes : les blocs défilent à l'horizontale, avec un point par équipe.
+  let pmIndex = 0; // bloc affiché, gardé quand l'accueil se redessine
+  function carrouselMatchs(pms, convs) {
+    const bloc = (m) => blocProchainMatch(m, convs.filter((x) => x.m.id === m.id));
+    if (pms.length === 1) return bloc(pms[0]);
+    const i0 = Math.min(pmIndex, pms.length - 1);
+    return `<div class="pm-carrousel"><div class="pm-piste" tabindex="0" aria-label="Prochains matchs : faites glisser pour voir les autres équipes">${pms.map(bloc).join('')}</div>
+      <div class="pm-points">${pms.map((m, i) => `<button type="button" class="pm-point${i === i0 ? ' actif' : ''}" data-act="pm-aller" data-i="${i}" aria-label="Prochain match ${esc(titreCourt(m))}"></button>`).join('')}</div></div>`;
+  }
+  function activerCarrousel(vue) {
+    const piste = vue.querySelector('.pm-piste');
+    if (!piste) return;
+    const n = piste.children.length;
+    const pas = () => (n > 1 ? piste.children[1].offsetLeft - piste.children[0].offsetLeft : piste.clientWidth) || 1;
+    const i0 = Math.min(pmIndex, n - 1);
+    if (i0) piste.scrollLeft = i0 * pas();
+    piste.addEventListener('scroll', () => {
+      const i = Math.max(0, Math.min(n - 1, Math.round(piste.scrollLeft / pas())));
+      if (i === pmIndex) return;
+      pmIndex = i;
+      vue.querySelectorAll('.pm-point').forEach((b, k) => b.classList.toggle('actif', k === i));
+    }, { passive: true });
   }
   // Logos des clubs adverses (docs/logos/<clé>.png, médaillons blancs). La clé est le nom FFF en minuscules,
   // sans accents ni numéro d'équipe (« ST GERMAIN FOSSES 2 » donne st-germain-fosses), ou l'un de ses mots (« BESSAY C.S. 2 » donne bessay).
@@ -1831,6 +1868,12 @@
   const ACT = {
     retour: (el) => { if (S.nav > 0 && history.length > 1) history.back(); else location.hash = el.dataset.href || '#/accueil'; },
     recharger: () => location.reload(),
+    'pm-aller': (el) => {
+      const piste = el.closest('.pm-carrousel')?.querySelector('.pm-piste');
+      const i = Number(el.dataset.i) || 0;
+      if (!piste || !piste.children[i]) return;
+      piste.scrollTo({ left: piste.children[i].offsetLeft - piste.children[0].offsetLeft, behavior: 'smooth' });
+    },
     'auth-mode': (el) => { S.authMode = el.dataset.mode; afficherAuth(); },
     deconnexion: (el) => run(el, async () => { await sb.auth.signOut(); arreter(); location.hash = ''; afficherAuth(); }),
     'verifier-statut': (el) => run(el, () => verifierStatut(true)),
