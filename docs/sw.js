@@ -7,6 +7,7 @@ const FICHIERS = [
   './index.html',
   './app.css',
   './app.js',
+  './en.js',
   './config.js',
   './vendor/supabase.js',
   './fonts/BebasNeue-Regular.ttf',

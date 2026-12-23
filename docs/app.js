@@ -15,34 +15,36 @@
   const enc = encodeURIComponent;
   const pad = (n) => String(n).padStart(2, '0');
   const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
-  const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
   const d8 = (s) => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d); };
   const dateStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const today = () => dateStr(new Date());
   const addDays = (s, n) => { const d = d8(s); d.setDate(d.getDate() + n); return dateStr(d); };
-  const fCourt = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
-  const fLong = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-  const fLongAn = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  const fDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-  const fDateHeure = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  // Formats de date de l'écran : refaits quand on change de langue (voir majFormats).
+  let fCourt, fLong, fLongAn, fDate, fDateHeure;
   const jourCourt = (s) => fCourt.format(d8(s));
   const jourAbsolu = (s) => { const d = d8(s); return cap((d.getFullYear() === new Date().getFullYear() ? fLong : fLongAn).format(d)); };
   function jourLong(s) {
     const t = today();
-    if (s === t) return "Aujourd'hui";
-    if (s === addDays(t, 1)) return 'Demain';
-    if (s === addDays(t, -1)) return 'Hier';
+    if (s === t) return tr("Aujourd'hui");
+    if (s === addDays(t, 1)) return tr('Demain');
+    if (s === addDays(t, -1)) return tr('Hier');
     return jourAbsolu(s);
   }
-  const hm = (t) => { if (!t) return ''; const [h, m] = String(t).split(':'); return `${Number(h)}h${m}`; };
+  // 18h30 en français, 18:30 en anglais.
+  const hmFr = (t) => { if (!t) return ''; const [h, m] = String(t).split(':'); return `${Number(h)}h${m}`; };
+  const hm = (t) => { if (!t || !anglais()) return hmFr(t); const [h, m] = String(t).split(':'); return `${Number(h)}:${m}`; };
   const hhmm = (t) => (t ? String(t).slice(0, 5) : '');
-  const heureIso = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}h${pad(d.getMinutes())}`; };
+  const heureIso = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}${anglais() ? ':' : 'h'}${pad(d.getMinutes())}`; };
   function quand(iso) {
     const j = dateStr(new Date(iso)), t = today();
     if (j === t) return heureIso(iso);
-    if (j === addDays(t, -1)) return 'hier';
+    if (j === addDays(t, -1)) return tr('hier');
     return jourCourt(j);
   }
+  // Les messages postés dans les discussions (convocations, séances) restent en français, quelle que soit la langue de l'écran.
+  const fLongFr = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const fLongAnFr = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const jourAbsoluFr = (s) => { const d = d8(s); return cap((d.getFullYear() === new Date().getFullYear() ? fLongFr : fLongAnFr).format(d)); };
   const linkify = (s) => s.replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]]/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
   const opt = (v, label, actuel) => `<option value="${esc(v)}"${String(v) === String(actuel == null ? '' : actuel) ? ' selected' : ''}>${esc(label)}</option>`;
   const parId = (liste, id) => liste.find((x) => x.id === id);
@@ -58,6 +60,40 @@
     get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* stockage indisponible */ } },
   };
+
+  /* ---------- Langue : français ou anglais (essai demandé par Vince le 23/12, choix gardé sur le téléphone) ----------
+     Les textes sont écrits en français dans ce fichier ; en.js donne leur traduction (window.SCSP_EN, clé = texte français).
+     tr('Bonjour {p}', { p }) remplace {p}. Un texte sans traduction reste en français.
+     Ce que les membres écrivent, les noms venus de la FFF et les messages postés automatiquement restent en français. */
+  const CLE_LANGUE = 'scsp.langue';
+  const EN = window.SCSP_EN || {};
+  let LANGUE = stock.get(CLE_LANGUE) === 'en' ? 'en' : 'fr';
+  const anglais = () => LANGUE === 'en';
+  const remplir = (s, v) => (v ? s.replace(/\{(\w+)\}/g, (x, k) => (v[k] != null ? v[k] : x)) : s);
+  const tr = (s, v) => remplir(anglais() && EN[s] != null ? EN[s] : s, v);
+  function majFormats() {
+    const loc = anglais() ? 'en-GB' : 'fr-FR';
+    fCourt = new Intl.DateTimeFormat(loc, { weekday: 'short', day: 'numeric', month: 'short' });
+    fLong = new Intl.DateTimeFormat(loc, { weekday: 'long', day: 'numeric', month: 'long' });
+    fLongAn = new Intl.DateTimeFormat(loc, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    fDate = new Intl.DateTimeFormat(loc, { day: 'numeric', month: 'long', year: 'numeric' });
+    fDateHeure = new Intl.DateTimeFormat(loc, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    document.documentElement.lang = LANGUE;
+  }
+  majFormats();
+  // « 3 joueurs » ; en anglais le mot est traduit puis mis au pluriel (« 1 player », « 2 matches »).
+  const PLURIEL_EN = { match: 'matches', 'called up': 'called up', coming: 'coming', 'not coming': 'not coming' };
+  function pluriel(n, mot) {
+    if (!anglais()) return `${n} ${mot}${n > 1 ? 's' : ''}`;
+    const m = tr(mot);
+    return `${n} ${n === 1 ? m : PLURIEL_EN[m] || `${m}s`}`;
+  }
+  // Rang au classement : 1er, 2e… ou 1st, 2nd, 3rd, 4th…
+  function rangSuffixe(r) {
+    if (!anglais()) return r === 1 ? 'er' : 'e';
+    const d = r % 100;
+    return d >= 11 && d <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][r % 10] || 'th';
+  }
 
   /* ---------- Téléphone ---------- */
   // « 0612345678 » ou « 06.12.34.56.78 » donnent « 06 12 34 56 78 » ; les autres numéros restent tels quels.
@@ -83,7 +119,7 @@
     if (meta) meta.setAttribute('content', t === 'clair' ? '#ffffff' : '#0f0f10');
     const b = document.getElementById('bouton-theme');
     if (b) {
-      const label = t === 'clair' ? 'Passer en thème sombre' : 'Passer en thème clair';
+      const label = tr(t === 'clair' ? 'Passer en thème sombre' : 'Passer en thème clair');
       b.innerHTML = t === 'clair' ? IC.lune : IC.soleil; b.setAttribute('aria-label', label); b.title = label;
     }
   }
@@ -113,15 +149,16 @@
   };
 
   let toastTimer;
+  // Les messages courts (toast) et les questions de confirmation sont traduits ici : tr() rend tel quel un texte déjà traduit.
   function toast(msg, type) {
-    toastEl.textContent = msg;
+    toastEl.textContent = tr(msg);
     toastEl.className = `show ${type || ''}`;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { toastEl.className = ''; }, type === 'err' ? 5000 : 2600);
   }
 
   function errMsg(e) {
-    if (!e) return 'Erreur inconnue.';
+    if (!e) return tr('Erreur inconnue.');
     const code = String(e.code || e.error_code || '');
     const m = String(e.message || e.msg || e);
     const t = {
@@ -142,13 +179,15 @@
       23503: 'Cet élément a été supprimé entre-temps.',
       PGRST116: 'Élément introuvable ou accès refusé.',
     };
-    if (t[code]) return t[code];
-    if (/Invalid login credentials/i.test(m)) return t.invalid_credentials;
-    if (/already (been )?registered/i.test(m)) return t.user_already_exists;
-    if (/row-level security|permission denied/i.test(m)) return t[42501];
-    if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return 'Pas de connexion internet. Réessayez.';
-    return m;
+    if (t[code]) return tr(t[code]);
+    if (/Invalid login credentials/i.test(m)) return tr(t.invalid_credentials);
+    if (/already (been )?registered/i.test(m)) return tr(t.user_already_exists);
+    if (/row-level security|permission denied/i.test(m)) return tr(t[42501]);
+    if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return tr('Pas de connexion internet. Réessayez.');
+    return tr(m);
   }
+
+  const demander = (question) => window.confirm(tr(question));
 
   async function q(promise) {
     const { data, error } = await promise;
@@ -183,7 +222,7 @@
       document.execCommand('copy');
       ta.remove();
     }
-    toast('Texte copié : collez-le où vous voulez');
+    toast(tr('Texte copié : collez-le où vous voulez'));
   }
 
   /* ================= État ================= */
@@ -231,17 +270,18 @@
     ...(estComm() ? S.cats.map((c) => c.id) : catsMembre())];
   const peutEcrire = (f) => f === 'general' || (f === 'bureau' ? isDir() : f === 'communication' ? estComm() : catsMembre().includes(f));
 
-  const catNom = (id) => (S.cats.find((c) => c.id === id) || {}).nom || id || '';
+  const catNomFr = (id) => (S.cats.find((c) => c.id === id) || {}).nom || id || ''; // pour les messages postés
+  const catNom = (id) => tr(catNomFr(id));
   const enVeille = (id) => !!(S.cats.find((c) => c.id === id) || {}).en_veille;
   // Foot Baby (3 à 5 ans) : des enfants, sans numéro ni poste, et sans compte à eux (ce sont les parents qui répondent).
   const PETITS = new Set(['Foot Baby']);
   const petits = (id) => PETITS.has(id);
-  const badgeVeille = (id) => (enVeille(id) ? ' <span class="badge gris">en veille</span>' : '');
-  const filNom = (f) => (f === 'general' ? 'Général' : f === 'bureau' ? 'Bureau' : f === 'communication' ? 'Communication' : catNom(f));
-  const filAbrev = (f) => ({ general: 'Tous', bureau: 'Bur', communication: 'Com', Seniors: 'Sen', 'Seniors F': 'SenF', 'Foot Baby': 'Baby' }[f] || f);
-  const nomComplet = (p) => (p ? `${p.prenom || ''} ${p.nom || ''}`.trim() : '') || 'Sans nom';
-  const nomDe = (id) => { const p = S.profils.get(id); return p ? nomComplet(p) : 'Ancien membre'; };
-  const prenomDe = (id) => { const p = S.profils.get(id); return p ? p.prenom || nomComplet(p) : 'Ancien membre'; };
+  const badgeVeille = (id) => (enVeille(id) ? ` <span class="badge gris">${tr('en veille')}</span>` : '');
+  const filNom = (f) => (f === 'general' ? tr('Général') : f === 'bureau' ? tr('Bureau') : f === 'communication' ? tr('Communication') : catNom(f));
+  const filAbrev = (f) => ({ general: tr('Tous'), bureau: tr('Bur'), communication: 'Com', Seniors: 'Sen', 'Seniors F': 'SenF', 'Foot Baby': 'Baby' }[f] || f);
+  const nomComplet = (p) => (p ? `${p.prenom || ''} ${p.nom || ''}`.trim() : '') || tr('Sans nom');
+  const nomDe = (id) => { const p = S.profils.get(id); return p ? nomComplet(p) : tr('Ancien membre'); };
+  const prenomDe = (id) => { const p = S.profils.get(id); return p ? p.prenom || nomComplet(p) : tr('Ancien membre'); };
   const nomJoueur = (j) => `${j.prenom || ''} ${j.nom || ''}`.trim();
   const byNomP = (a, b) => fr(a.nom, b.nom) || fr(a.prenom, b.prenom);
   const byNumNom = (a, b) => (a.numero == null) - (b.numero == null) || (a.numero || 0) - (b.numero || 0) || byNomP(a, b);
@@ -251,11 +291,11 @@
   function rolesTexte(uid) {
     const p = S.profils.get(uid);
     const morceaux = [];
-    if (p && p.role === 'admin') morceaux.push('Administrateur');
-    else if (p && p.role === 'dirigeant') morceaux.push('Dirigeant');
-    if (p && p.communication) morceaux.push('Communication');
+    if (p && p.role === 'admin') morceaux.push(tr('Administrateur'));
+    else if (p && p.role === 'dirigeant') morceaux.push(tr('Dirigeant'));
+    if (p && p.communication) morceaux.push(tr('Communication'));
     const a = adhDe(uid);
-    for (const [f, label] of [['coach', 'Coach'], ['joueur', 'Joueur'], ['parent', 'Parent']]) {
+    for (const [f, label] of [['coach', tr('Coach')], ['joueur', tr('Joueur')], ['parent', tr('Parent')]]) {
       const cats = ordreCats(new Set(a.filter((x) => x.fonction === f).map((x) => x.categorie)));
       if (cats.length) morceaux.push(`${label} ${cats.map(catNom).join(', ')}`);
     }
@@ -263,18 +303,21 @@
   }
 
   /* ---------- Matchs : textes ---------- */
-  function titreCourt(m) {
-    if (m.type === 'Plateau') return `Plateau ${m.equipe}`;
-    if (m.type === 'Tournoi') return `Tournoi ${m.equipe}`;
-    return m.equipe || m.type;
+  // enFrancais : pour les messages postés dans les discussions, qui restent en français.
+  function titreCourt(m, enFrancais) {
+    const T = enFrancais ? remplir : tr;
+    if (m.type === 'Plateau') return T('Plateau {e}', { e: m.equipe });
+    if (m.type === 'Tournoi') return T('Tournoi {e}', { e: m.equipe });
+    return m.equipe || T(m.type);
   }
-  function adversaireTexte(m) {
-    if (m.type === 'Match') return `${m.domicile ? 'contre' : 'chez'} ${m.adversaire || 'adversaire à préciser'}`;
-    if (m.type === 'Événement') return m.adversaire || (m.domicile ? 'Au stade' : m.lieu || '');
-    if (m.domicile) return m.adversaire ? `à domicile, avec ${m.adversaire}` : 'à domicile';
-    return m.adversaire ? `chez ${m.adversaire}` : '';
+  function adversaireTexte(m, enFrancais) {
+    const T = enFrancais ? remplir : tr;
+    if (m.type === 'Match') return T(m.domicile ? 'contre {a}' : 'chez {a}', { a: m.adversaire || T('adversaire à préciser') });
+    if (m.type === 'Événement') return m.adversaire || (m.domicile ? T('Au stade') : m.lieu || '');
+    if (m.domicile) return m.adversaire ? T('à domicile, avec {a}', { a: m.adversaire }) : T('à domicile');
+    return m.adversaire ? T('chez {a}', { a: m.adversaire }) : '';
   }
-  const badgeLieu = (m) => (m.type === 'Événement' ? '<span class="badge gris">Club</span>' : m.domicile ? '<span class="badge dom">Domicile</span>' : '<span class="badge ext">Extérieur</span>');
+  const badgeLieu = (m) => (m.type === 'Événement' ? `<span class="badge gris">${tr('Club')}</span>` : m.domicile ? `<span class="badge dom">${tr('Domicile')}</span>` : `<span class="badge ext">${tr('Extérieur')}</span>`);
   function scoreHtml(m) {
     if (m.buts_pour == null || m.buts_contre == null) return '';
     const cls = m.buts_pour > m.buts_contre ? 'victoire' : m.buts_pour < m.buts_contre ? 'defaite' : 'nul';
@@ -288,7 +331,7 @@
   }
   function lienFFF(m) {
     if (!m.fff || !m.fff.startsWith('/competition/')) return '';
-    return `<a class="btn sec" href="${esc(`https://epreuves.fff.fr${m.fff}`)}" target="_blank" rel="noopener">Fiche FFF</a>`;
+    return `<a class="btn sec" href="${esc(`https://epreuves.fff.fr${m.fff}`)}" target="_blank" rel="noopener">${tr('Fiche FFF')}</a>`;
   }
   function equipesListe() {
     const ordre = new Map(S.cats.map((c) => [c.id, c.ordre]));
@@ -305,11 +348,11 @@
       .map((c) => parId(S.joueurs, c.joueur_id)).filter(Boolean).sort(byNomP).map(nomJoueur);
     let quoi = '';
     if (m.type === 'Match') quoi = m.domicile ? `SCSP – ${m.adversaire}` : `${m.adversaire} – SCSP`;
-    else quoi = adversaireTexte(m);
+    else quoi = adversaireTexte(m, true);
     return [
-      `📣 Convocation ${titreCourt(m)}`,
-      `${jourAbsolu(m.jour)}${m.heure ? ` à ${hm(m.heure)}` : ''}${quoi ? ` : ${quoi}` : ''}`,
-      m.rdv ? `Rendez-vous à ${hm(m.rdv)}` : '',
+      `📣 Convocation ${titreCourt(m, true)}`,
+      `${jourAbsoluFr(m.jour)}${m.heure ? ` à ${hmFr(m.heure)}` : ''}${quoi ? ` : ${quoi}` : ''}`,
+      m.rdv ? `Rendez-vous à ${hmFr(m.rdv)}` : '',
       m.lieu ? `Lieu : ${m.lieu}` : '',
       `Convoqués (${noms.length}) : ${noms.join(', ')}`,
       m.note || '',
@@ -339,7 +382,7 @@
     const p = presDe(e.id, j.id);
     const r = p ? p.reponse : null;
     const d = `data-entr="${e.id}" data-joueur="${j.id}"`;
-    return `<span class="rep"><button class="r-oui${r === 'present' ? ' on' : ''}" data-act="presence" ${d} data-rep="present">Présent</button><button class="r-non${r === 'absent' ? ' on' : ''}" data-act="presence" ${d} data-rep="absent">Absent</button></span>`;
+    return `<span class="rep"><button class="r-oui${r === 'present' ? ' on' : ''}" data-act="presence" ${d} data-rep="present">${tr('Présent')}</button><button class="r-non${r === 'absent' ? ' on' : ''}" data-act="presence" ${d} data-rep="absent">${tr('Absent')}</button></span>`;
   }
   function finSaison() {
     const d = new Date();
@@ -347,13 +390,13 @@
   }
   function texteSeances(cat, row, pas, jours) {
     const jourSem = (x) => new Intl.DateTimeFormat('fr-FR', { weekday: 'long' }).format(d8(x));
-    const heures = row.fin ? `de ${hm(row.heure)} à ${hm(row.fin)}` : `à ${hm(row.heure)}`;
-    const premier = jourAbsolu(jours[0]).toLowerCase();
+    const heures = row.fin ? `de ${hmFr(row.heure)} à ${hmFr(row.fin)}` : `à ${hmFr(row.heure)}`;
+    const premier = jourAbsoluFr(jours[0]).toLowerCase();
     const quand = jours.length > 1
-      ? `${pas === 14 ? `un ${jourSem(jours[0])} sur deux` : `tous les ${jourSem(jours[0])}s`} ${heures}, du ${premier} au ${jourAbsolu(jours[jours.length - 1]).toLowerCase()}`
+      ? `${pas === 14 ? `un ${jourSem(jours[0])} sur deux` : `tous les ${jourSem(jours[0])}s`} ${heures}, du ${premier} au ${jourAbsoluFr(jours[jours.length - 1]).toLowerCase()}`
       : `${premier} ${heures}`;
     return [
-      `⚽ Entraînement ${catNom(cat)} : ${quand}`,
+      `⚽ Entraînement ${catNomFr(cat)} : ${quand}`,
       row.lieu ? `📍 ${row.lieu}` : '',
       row.note || '',
       "Merci d'indiquer présent ou absent dans l'appli (onglet Agenda).",
@@ -548,7 +591,7 @@
           else if (p.eventType === 'INSERT' && mesJoueurs().some((j) => j.id === p.new.joueur_id)) {
             const m = parId(S.matchs, p.new.match_id);
             const j = parId(S.joueurs, p.new.joueur_id);
-            if (m && j) toast(`Nouvelle convocation : ${j.prenom}, ${titreCourt(m)} ${jourCourt(m.jour)}`);
+            if (m && j) toast(tr('Nouvelle convocation : {p}, {m} {j}', { p: j.prenom, m: titreCourt(m), j: jourCourt(m.jour) }));
           }
         }
         planifierRendu();
@@ -598,7 +641,7 @@
 
   async function lancer() {
     S.started = true;
-    root.innerHTML = '<div class="splash"><img src="icons/logo.png" alt=""><p>Connexion…</p></div>';
+    root.innerHTML = `<div class="splash"><img src="icons/logo.png" alt=""><p>${tr('Connexion…')}</p></div>`;
     try {
       const me = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication').eq('id', S.session.user.id).maybeSingle());
       if (!me) throw new Error("Votre profil n'a pas été trouvé. Déconnectez-vous puis réessayez.");
@@ -612,9 +655,9 @@
       console.error(e);
       S.started = false;
       document.body.className = 'auth';
-      root.innerHTML = cadreAuth(`<h2>Oups</h2><p>${esc(errMsg(e))}</p>
-        <button class="btn plein" data-act="recharger">Réessayer</button>
-        <p class="bas"><button class="lien" data-act="deconnexion">Se déconnecter</button></p>`);
+      root.innerHTML = cadreAuth(`<h2>${tr('Oups')}</h2><p>${esc(errMsg(e))}</p>
+        <button class="btn plein" data-act="recharger">${tr('Réessayer')}</button>
+        <p class="bas"><button class="lien" data-act="deconnexion">${tr('Se déconnecter')}</button></p>`);
     }
   }
 
@@ -631,64 +674,66 @@
     try { if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch (e) { /* rien */ }
   }
 
+  // La devise du club reste en français. Sous la carte : passer en anglais ou revenir au français.
   const cadreAuth = (inner) => `<div class="auth-page">
-      <div class="auth-logo"><img src="icons/logo.png" alt="Logo du SCSP"><h1>SCSP</h1><p>Sporting Club Saint-Pourcinois</p></div>
+      <div class="auth-logo"><img src="icons/logo.png" alt="${tr('Logo du SCSP')}"><h1>SCSP</h1><p>Sporting Club Saint-Pourcinois</p></div>
       <div class="carte auth-carte">${inner}</div>
       <p class="devise">Ensemble, tout devient possible</p>
+      <p class="langue-auth">${anglais() ? '<button type="button" class="lien" data-act="langue" data-langue="fr" lang="fr">Français</button>' : '<button type="button" class="lien" data-act="langue" data-langue="en" lang="en">English</button>'}</p>
     </div>`;
 
   function ecranConfig() {
     document.body.className = 'auth';
-    return cadreAuth(`<h2>Bientôt prête</h2><p>L'appli n'est pas encore reliée à la base du club (fichier config.js à compléter).</p>`);
+    return cadreAuth(`<h2>${tr('Bientôt prête')}</h2><p>${tr("L'appli n'est pas encore reliée à la base du club (fichier config.js à compléter).")}</p>`);
   }
 
   function afficherAuth() {
     document.body.className = 'auth';
     if (S.recovery) {
-      root.innerHTML = cadreAuth(`<form data-form="nouveau-mdp"><h2>Nouveau mot de passe</h2>
-        <label class="champ"><span>Nouveau mot de passe (8 caractères minimum)</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
-        <label class="champ"><span>Confirmez</span><input type="password" name="mdp2" minlength="8" required autocomplete="new-password"></label>
-        <button class="btn plein">Enregistrer</button></form>`);
+      root.innerHTML = cadreAuth(`<form data-form="nouveau-mdp"><h2>${tr('Nouveau mot de passe')}</h2>
+        <label class="champ"><span>${tr('Nouveau mot de passe (8 caractères minimum)')}</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
+        <label class="champ"><span>${tr('Confirmez')}</span><input type="password" name="mdp2" minlength="8" required autocomplete="new-password"></label>
+        <button class="btn plein">${tr('Enregistrer')}</button></form>`);
       return;
     }
     if (S.authMode === 'signup') {
-      root.innerHTML = cadreAuth(`<form data-form="signup"><h2>Créer un compte</h2>
-        <p class="discret">Pour les joueurs, parents, coachs et dirigeants du club. Un dirigeant valide chaque compte.</p>
-        <div class="deux"><label class="champ"><span>Prénom</span><input name="prenom" required maxlength="60" autocomplete="given-name"></label>
-        <label class="champ"><span>Nom</span><input name="nom" required maxlength="60" autocomplete="family-name"></label></div>
-        <label class="champ"><span>Email</span><input type="email" name="email" required autocomplete="email"></label>
-        <label class="champ"><span>Mot de passe (8 caractères minimum)</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
-        <label class="champ"><span>Qui êtes-vous au club ?</span><textarea name="demande" rows="2" maxlength="300" required placeholder="ex. Parent de Léo (U13), joueur Seniors 2, coach U11…"></textarea></label>
-        <label class="coche"><input type="checkbox" name="rgpd" required> <span>J'accepte que mon nom, mon prénom et mon email servent au club pour organiser les équipes. Données hébergées en Europe, jamais revendues, supprimables à tout moment depuis mon profil.</span></label>
-        <button class="btn plein">Créer mon compte</button>
-        <p class="bas"><button type="button" class="lien" data-act="auth-mode" data-mode="login">J'ai déjà un compte</button></p></form>`);
+      root.innerHTML = cadreAuth(`<form data-form="signup"><h2>${tr('Créer un compte')}</h2>
+        <p class="discret">${tr('Pour les joueurs, parents, coachs et dirigeants du club. Un dirigeant valide chaque compte.')}</p>
+        <div class="deux"><label class="champ"><span>${tr('Prénom')}</span><input name="prenom" required maxlength="60" autocomplete="given-name"></label>
+        <label class="champ"><span>${tr('Nom')}</span><input name="nom" required maxlength="60" autocomplete="family-name"></label></div>
+        <label class="champ"><span>${tr('Email')}</span><input type="email" name="email" required autocomplete="email"></label>
+        <label class="champ"><span>${tr('Mot de passe (8 caractères minimum)')}</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
+        <label class="champ"><span>${tr('Qui êtes-vous au club ?')}</span><textarea name="demande" rows="2" maxlength="300" required placeholder="${tr('ex. Parent de Léo (U13), joueur Seniors 2, coach U11…')}"></textarea></label>
+        <label class="coche"><input type="checkbox" name="rgpd" required> <span>${tr("J'accepte que mon nom, mon prénom et mon email servent au club pour organiser les équipes. Données hébergées en Europe, jamais revendues, supprimables à tout moment depuis mon profil.")}</span></label>
+        <button class="btn plein">${tr('Créer mon compte')}</button>
+        <p class="bas"><button type="button" class="lien" data-act="auth-mode" data-mode="login">${tr("J'ai déjà un compte")}</button></p></form>`);
       return;
     }
     if (S.authMode === 'reset') {
-      root.innerHTML = cadreAuth(`<form data-form="reset"><h2>Mot de passe oublié</h2>
-        <p class="discret">Recevez un lien par email pour choisir un nouveau mot de passe. Si rien n'arrive, demandez à un dirigeant.</p>
-        <label class="champ"><span>Email</span><input type="email" name="email" required autocomplete="email"></label>
-        <button class="btn plein">Recevoir le lien</button>
-        <p class="bas"><button type="button" class="lien" data-act="auth-mode" data-mode="login">Retour à la connexion</button></p></form>`);
+      root.innerHTML = cadreAuth(`<form data-form="reset"><h2>${tr('Mot de passe oublié')}</h2>
+        <p class="discret">${tr("Recevez un lien par email pour choisir un nouveau mot de passe. Si rien n'arrive, demandez à un dirigeant.")}</p>
+        <label class="champ"><span>${tr('Email')}</span><input type="email" name="email" required autocomplete="email"></label>
+        <button class="btn plein">${tr('Recevoir le lien')}</button>
+        <p class="bas"><button type="button" class="lien" data-act="auth-mode" data-mode="login">${tr('Retour à la connexion')}</button></p></form>`);
       return;
     }
-    root.innerHTML = cadreAuth(`<form data-form="login"><h2>Connexion</h2>
-      <label class="champ"><span>Email</span><input type="email" name="email" required autocomplete="email"></label>
-      <label class="champ"><span>Mot de passe</span><input type="password" name="mdp" required autocomplete="current-password"></label>
-      <button class="btn plein">Se connecter</button>
-      <p class="bas"><button type="button" class="lien" data-act="auth-mode" data-mode="signup">Créer un compte</button> · <button type="button" class="lien" data-act="auth-mode" data-mode="reset">Mot de passe oublié ?</button></p></form>`);
+    root.innerHTML = cadreAuth(`<form data-form="login"><h2>${tr('Connexion')}</h2>
+      <label class="champ"><span>${tr('Email')}</span><input type="email" name="email" required autocomplete="email"></label>
+      <label class="champ"><span>${tr('Mot de passe')}</span><input type="password" name="mdp" required autocomplete="current-password"></label>
+      <button class="btn plein">${tr('Se connecter')}</button>
+      <p class="bas"><button type="button" class="lien" data-act="auth-mode" data-mode="signup">${tr('Créer un compte')}</button> · <button type="button" class="lien" data-act="auth-mode" data-mode="reset">${tr('Mot de passe oublié ?')}</button></p></form>`);
   }
 
   function afficherAttente() {
     document.body.className = 'auth';
     const refuse = S.me.statut === 'refuse';
     root.innerHTML = cadreAuth(refuse
-      ? `<h2>Demande non acceptée</h2><p>Un dirigeant n'a pas validé votre compte. Contactez le club si c'est une erreur.</p>
-         <p class="bas"><button class="lien" data-act="deconnexion">Se déconnecter</button></p>`
-      : `<h2>Compte en attente</h2><p>Merci ${esc(S.me.prenom)} ! Un dirigeant du club doit valider votre compte.</p>
-         <p>Vous verrez ensuite les discussions, les convocations et le calendrier de vos équipes.</p>
-         <button class="btn plein" data-act="verifier-statut">Vérifier maintenant</button>
-         <p class="bas"><button class="lien" data-act="deconnexion">Se déconnecter</button></p>`);
+      ? `<h2>${tr('Demande non acceptée')}</h2><p>${tr("Un dirigeant n'a pas validé votre compte. Contactez le club si c'est une erreur.")}</p>
+         <p class="bas"><button class="lien" data-act="deconnexion">${tr('Se déconnecter')}</button></p>`
+      : `<h2>${tr('Compte en attente')}</h2><p>${tr('Merci {p} ! Un dirigeant du club doit valider votre compte.', { p: esc(S.me.prenom) })}</p>
+         <p>${tr('Vous verrez ensuite les discussions, les convocations et le calendrier de vos équipes.')}</p>
+         <button class="btn plein" data-act="verifier-statut">${tr('Vérifier maintenant')}</button>
+         <p class="bas"><button class="lien" data-act="deconnexion">${tr('Se déconnecter')}</button></p>`);
     clearInterval(S.pollTimer);
     if (!refuse) S.pollTimer = setInterval(() => verifierStatut(false), 30000);
   }
@@ -704,7 +749,7 @@
         S.me = me;
         afficherAttente();
       } else if (manuel) {
-        toast('Pas encore validé. Vous pouvez fermer l\'appli, on vous attend !');
+        toast(tr("Pas encore validé. Vous pouvez fermer l'appli, on vous attend !"));
       }
     } catch (e) {
       if (manuel) toast(errMsg(e), 'err');
@@ -750,19 +795,19 @@
 
   function coquille() {
     document.body.className = '';
-    const onglets = [['accueil', 'Accueil', IC.home], ['discussions', 'Discussions', IC.chat], ['calendrier', 'Agenda', IC.cal], ['equipes', 'Équipes', IC.team]];
-    if (isDir()) onglets.push(['bureau', 'Bureau', IC.desk]);
+    const onglets = [['accueil', tr('Accueil'), IC.home], ['discussions', tr('Discussions'), IC.chat], ['calendrier', tr('Agenda'), IC.cal], ['equipes', tr('Équipes'), IC.team]];
+    if (isDir()) onglets.push(['bureau', tr('Bureau'), IC.desk]);
     root.innerHTML = `<header class="top">
-        <button class="ic back" data-act="retour" aria-label="Retour" hidden>${IC.back}</button>
+        <button class="ic back" data-act="retour" aria-label="${tr('Retour')}" hidden>${IC.back}</button>
         <img class="logo" src="icons/logo.png" alt="">
         <div class="titres"><div class="t1">SCSP</div><div class="t2" id="titre"></div></div>
         <a class="ic action-haut" id="action-haut" hidden></a>
         <button type="button" class="ic theme" id="bouton-theme" data-act="theme"></button>
-        <a class="moi" href="#/profil" aria-label="Mon profil" id="moi">${esc(initiales())}</a>
+        <a class="moi" href="#/profil" aria-label="${tr('Mon profil')}" id="moi">${esc(initiales())}</a>
       </header>
       <main id="vue"></main>
       <nav class="onglets" id="onglets">${onglets.map(([id, label, ic]) => `<a href="#/${id}" data-onglet="${id}">${ic}<span>${label}</span>${id === 'discussions' ? '<b class="pastille" id="pastille" hidden></b>' : ''}</a>`).join('')}</nav>
-      <a class="bulle-idee" id="bulle-idee" href="#/idee" aria-label="Une idée ou un problème ? Écrivez aux administrateurs" title="Une idée ou un problème ?">${IC.idee}</a>`;
+      <a class="bulle-idee" id="bulle-idee" href="#/idee" aria-label="${tr('Une idée ou un problème ? Écrivez aux administrateurs')}" title="${tr('Une idée ou un problème ?')}">${IC.idee}</a>`;
     appliquerTheme(themeActuel());
     majPastilles();
   }
@@ -777,7 +822,7 @@
       out = def.vue(r);
     } catch (e) {
       console.error(e);
-      out = { html: `<div class="vide">Erreur d'affichage : ${esc(e.message)}</div>` };
+      out = { html: `<div class="vide">${tr("Erreur d'affichage : {e}", { e: esc(e.message) })}</div>` };
     }
     document.getElementById('titre').textContent = out.titre || '';
     const back = root.querySelector('.back');
@@ -840,23 +885,23 @@
     // puis celui des autres équipes de la même catégorie (équipe 2…), en glissant à gauche ou à droite.
     const pms = prochainsMatchs(t, cats, toutesConvs);
     const idsHero = new Set(pms.map((m) => m.id));
-    const roles = esc(rolesTexte(S.me.id) || "Bienvenue dans l'appli du club.");
+    const roles = esc(rolesTexte(S.me.id) || tr("Bienvenue dans l'appli du club."));
     let h = pms.length
-      ? `<section class="salut"><span class="salut-club">SCSP Football</span><h2>Bonjour ${esc(S.me.prenom)}</h2><p>${roles}</p></section>${carrouselMatchs(pms, toutesConvs)}`
-      : `<section class="bonjour avec-photo"><div class="bonjour-photo" role="img" aria-label="Le stade de la Moutte"></div>
-      <div class="bonjour-texte"><h2>Bonjour ${esc(S.me.prenom)} !</h2><p>${roles}</p></div></section>`;
+      ? `<section class="salut"><span class="salut-club">SCSP Football</span><h2>${tr('Bonjour {p}', { p: esc(S.me.prenom) })}</h2><p>${roles}</p></section>${carrouselMatchs(pms, toutesConvs)}`
+      : `<section class="bonjour avec-photo"><div class="bonjour-photo" role="img" aria-label="${tr('Le stade de la Moutte')}"></div>
+      <div class="bonjour-texte"><h2>${tr('Bonjour {p} !', { p: esc(S.me.prenom) })}</h2><p>${roles}</p></div></section>`;
     h += banniereInstall();
     if (!isDir() && !estComm() && !cats.size) {
-      h += `<section class="carte info"><p>Un dirigeant doit encore vous rattacher à une catégorie (joueur, parent ou coach). En attendant, vous avez la discussion Générale et le calendrier du club.</p></section>`;
+      h += `<section class="carte info"><p>${tr('Un dirigeant doit encore vous rattacher à une catégorie (joueur, parent ou coach). En attendant, vous avez la discussion Générale et le calendrier du club.')}</p></section>`;
     }
 
     const convs = toutesConvs.filter((x) => !idsHero.has(x.m.id));
     if (convs.length) {
-      h += '<h3 class="titre-section">Convocations</h3>';
+      h += `<h3 class="titre-section">${tr('Convocations')}</h3>`;
       for (const { c, m, j } of convs) {
         h += `<section class="carte conv-carte ${c.reponse || 'attente'}">
           <a class="cc-haut" href="#/match/${m.id}"><b>${esc(nomJoueur(j))}</b> · ${esc(titreCourt(m))}</a>
-          <div class="cc-info">${esc(jourLong(m.jour))}${m.heure ? ` · ${hm(m.heure)}` : ''}${m.rdv ? ` · RDV ${hm(m.rdv)}` : ''}<br>${esc(adversaireTexte(m))}</div>
+          <div class="cc-info">${esc(jourLong(m.jour))}${m.heure ? ` · ${hm(m.heure)}` : ''}${m.rdv ? ` · ${tr('RDV')} ${hm(m.rdv)}` : ''}<br>${esc(adversaireTexte(m))}</div>
           ${boutonsReponse(c)}</section>`;
       }
     }
@@ -865,8 +910,8 @@
     const catsEntr = new Set([...mesJoueurs().map((j) => j.categorie), ...coachStrict()]);
     const seances = S.entr.filter((e) => catsEntr.has(e.categorie) && e.jour >= t && e.jour <= addDays(t, 7)).slice(0, 6);
     if (seances.length) {
-      h += `<h3 class="titre-section">Cette semaine <a class="lien" href="#/calendrier">Agenda</a></h3>
-        <section class="semaine" aria-label="Entraînements des 7 prochains jours">${seances.map(carteSeance).join('')}</section>`;
+      h += `<h3 class="titre-section">${tr('Cette semaine')} <a class="lien" href="#/calendrier">${tr('Agenda')}</a></h3>
+        <section class="semaine" aria-label="${tr('Entraînements des 7 prochains jours')}">${seances.map(carteSeance).join('')}</section>`;
     }
 
     // Coachs : matchs à convoquer dans les 10 jours
@@ -874,13 +919,13 @@
     if (mesCoach.size) {
       const aConvoquer = S.matchs.filter((m) => m.categorie && mesCoach.has(m.categorie) && m.jour >= t && m.jour <= addDays(t, 10) && !idsHero.has(m.id));
       if (aConvoquer.length) {
-        h += '<h3 class="titre-section">Mes équipes</h3><section class="carte">';
+        h += `<h3 class="titre-section">${tr('Mes équipes')}</h3><section class="carte">`;
         for (const m of aConvoquer) {
           const cs = S.conv.filter((c) => c.match_id === m.id);
           const oui = cs.filter((c) => c.reponse === 'present').length;
           h += `<div class="besoin-ligne"><div><b>${esc(titreCourt(m))}</b> · ${esc(jourCourt(m.jour))}${m.heure ? ` ${hm(m.heure)}` : ''}<br>
-            <span class="discret">${cs.length ? `${oui} présent${oui > 1 ? 's' : ''} sur ${pluriel(cs.length, 'convoqué')}` : 'Personne de convoqué'}</span></div>
-            <a class="btn petit${cs.length ? ' sec' : ''}" href="#/${cs.length ? 'match' : 'convoquer'}/${m.id}">${cs.length ? 'Voir' : 'Convoquer'}</a></div>`;
+            <span class="discret">${cs.length ? tr('{oui} sur {total}', { oui: pluriel(oui, 'présent'), total: pluriel(cs.length, 'convoqué') }) : tr('Personne de convoqué')}</span></div>
+            <a class="btn petit${cs.length ? ' sec' : ''}" href="#/${cs.length ? 'match' : 'convoquer'}/${m.id}">${cs.length ? tr('Voir') : tr('Convoquer')}</a></div>`;
         }
         h += '</section>';
       }
@@ -889,14 +934,14 @@
     // Classements FFF de mes équipes (tous pour les dirigeants et la communication), celle du prochain match en tête.
     const cls = classementsTries(pms[0] && pms[0].categorie).filter((c) => isDir() || estComm() || cats.has(c.categorie));
     if (cls.length) {
-      h += `<h3 class="titre-section">Classements</h3>
-        <section class="cl-defil${cls.length === 1 ? ' seul' : ''}" aria-label="Classements FFF de nos équipes">${cls.map(carteClassement).join('')}</section>`;
+      h += `<h3 class="titre-section">${tr('Classements')}</h3>
+        <section class="cl-defil${cls.length === 1 ? ' seul' : ''}" aria-label="${tr('Classements FFF de nos équipes')}">${cls.map(carteClassement).join('')}</section>`;
     }
 
     // Prochains rendez-vous
     const prochains = S.matchs.filter((m) => m.jour >= t && (isDir() || estComm() || !m.categorie || cats.has(m.categorie))).slice(0, 6);
-    h += `<h3 class="titre-section">Prochains rendez-vous <a class="lien" href="#/calendrier">Tout voir</a></h3>
-      <section class="carte liste-matchs">${prochains.map((m) => ligneMatch(m, true)).join('') || '<p class="discret">Rien de prévu pour le moment.</p>'}</section>`;
+    h += `<h3 class="titre-section">${tr('Prochains rendez-vous')} <a class="lien" href="#/calendrier">${tr('Tout voir')}</a></h3>
+      <section class="carte liste-matchs">${prochains.map((m) => ligneMatch(m, true)).join('') || `<p class="discret">${tr('Rien de prévu pour le moment.')}</p>`}</section>`;
 
     // Bénévoles recherchés
     const besoins = [];
@@ -911,11 +956,11 @@
       }
     }
     if (besoins.length) {
-      h += '<h3 class="titre-section">On a besoin de vous</h3><section class="carte">';
-      h += besoins.slice(0, 12).map(({ m, p, reste }) => `<div class="besoin-ligne"><div><b>${esc(p)}</b> · ${esc(jourCourt(m.jour))}${m.heure ? ` ${hm(m.heure)}` : ''}${reste > 1 ? ` · ${reste} places` : ''}<br>
+      h += `<h3 class="titre-section">${tr('On a besoin de vous')}</h3><section class="carte">`;
+      h += besoins.slice(0, 12).map(({ m, p, reste }) => `<div class="besoin-ligne"><div><b>${esc(tr(p))}</b> · ${esc(jourCourt(m.jour))}${m.heure ? ` ${hm(m.heure)}` : ''}${reste > 1 ? ` · ${pluriel(reste, 'place')}` : ''}<br>
         <a class="discret" href="#/match/${m.id}">${esc(titreCourt(m))} ${esc(adversaireTexte(m))}</a></div>
-        <button class="btn petit" data-act="inscrire" data-match="${m.id}" data-poste="${esc(p)}">Je m'inscris</button></div>`).join('');
-      if (besoins.length > 12) h += `<p class="discret">Et ${besoins.length - 12} autres dans le calendrier.</p>`;
+        <button class="btn petit" data-act="inscrire" data-match="${m.id}" data-poste="${esc(p)}">${tr("Je m'inscris")}</button></div>`).join('');
+      if (besoins.length > 12) h += `<p class="discret">${tr('Et {n} autres dans le calendrier.', { n: besoins.length - 12 })}</p>`;
       h += '</section>';
     }
 
@@ -923,11 +968,11 @@
     const miens = S.benev.filter((b) => b.user_id === S.me.id)
       .map((b) => ({ b, m: parId(S.matchs, b.match_id) })).filter((x) => x.m && x.m.jour >= t).sort((a, b) => cmpMatch(a.m, b.m));
     if (miens.length) {
-      h += `<h3 class="titre-section">Mes coups de main</h3><section class="carte">${miens.map(({ b, m }) => `<a class="besoin-ligne" href="#/match/${m.id}"><div><b>${esc(b.poste)}</b> · ${esc(jourCourt(m.jour))}${m.heure ? ` ${hm(m.heure)}` : ''}<br>
+      h += `<h3 class="titre-section">${tr('Mes coups de main')}</h3><section class="carte">${miens.map(({ b, m }) => `<a class="besoin-ligne" href="#/match/${m.id}"><div><b>${esc(tr(b.poste))}</b> · ${esc(jourCourt(m.jour))}${m.heure ? ` ${hm(m.heure)}` : ''}<br>
         <span class="discret">${esc(titreCourt(m))} ${esc(adversaireTexte(m))}</span></div></a>`).join('')}</section>`;
     }
     h += carteLiensClub();
-    return { titre: 'Accueil', html: h, apres: activerCarrousel };
+    return { titre: tr('Accueil'), html: h, apres: activerCarrousel };
   }
 
   // Le prochain match à mettre en avant : celui d'une convocation, sinon d'une équipe que j'encadre, sinon de mes catégories.
@@ -961,8 +1006,8 @@
     const bloc = (m) => blocProchainMatch(m, convs.filter((x) => x.m.id === m.id));
     if (pms.length === 1) return bloc(pms[0]);
     const i0 = Math.min(pmIndex, pms.length - 1);
-    return `<div class="pm-carrousel"><div class="pm-piste" tabindex="0" aria-label="Prochains matchs : faites glisser pour voir les autres équipes">${pms.map(bloc).join('')}</div>
-      <div class="pm-points">${pms.map((m, i) => `<button type="button" class="pm-point${i === i0 ? ' actif' : ''}" data-act="pm-aller" data-i="${i}" aria-label="Prochain match ${esc(titreCourt(m))}"></button>`).join('')}</div></div>`;
+    return `<div class="pm-carrousel"><div class="pm-piste" tabindex="0" aria-label="${tr('Prochains matchs : faites glisser pour voir les autres équipes')}">${pms.map(bloc).join('')}</div>
+      <div class="pm-points">${pms.map((m, i) => `<button type="button" class="pm-point${i === i0 ? ' actif' : ''}" data-act="pm-aller" data-i="${i}" aria-label="${tr('Prochain match {m}', { m: esc(titreCourt(m)) })}"></button>`).join('')}</div></div>`;
   }
   function activerCarrousel(vue) {
     const piste = vue.querySelector('.pm-piste');
@@ -999,32 +1044,33 @@
   }
   function blocProchainMatch(m, convsMatch) {
     const nous = '<div class="pm-club"><img src="logos/scsp.png" alt=""><span>SCSP</span></div>';
-    const eux = `<div class="pm-club">${blasonAdv(m.adversaire, 'pm-adv')}<span>${esc(m.adversaire || 'Adversaire à préciser')}</span></div>`;
-    const journee = (String(m.competition || '').match(/journ[ée]e\s*\d+/i) || [''])[0];
-    const lieu = m.domicile ? 'À domicile · stade de la Moutte' : `À l'extérieur${m.lieu ? ` · ${lieuCourt(m.lieu)}` : ''}`;
+    const eux = `<div class="pm-club">${blasonAdv(m.adversaire, 'pm-adv')}<span>${esc(m.adversaire || tr('Adversaire à préciser'))}</span></div>`;
+    const journee = (String(m.competition || '').match(/journ[ée]e\s*(\d+)/i) || ['', ''])[1];
+    const lieu = m.domicile ? tr('À domicile · stade de la Moutte') : `${tr("À l'extérieur")}${m.lieu ? ` · ${lieuCourt(m.lieu)}` : ''}`;
     let bas = '';
     if (convsMatch.length) {
-      bas = convsMatch.map(({ c, j }) => `<div class="pm-rep"><span>${j.compte === S.me.id ? 'Votre convocation' : `Convocation de ${esc(j.prenom)}`}</span>${boutonsReponse(c)}</div>`).join('');
+      bas = convsMatch.map(({ c, j }) => `<div class="pm-rep"><span>${j.compte === S.me.id ? tr('Votre convocation') : tr('Convocation de {p}', { p: esc(j.prenom) })}</span>${boutonsReponse(c)}</div>`).join('');
     } else if (isCoach(m.categorie)) {
       const cs = S.conv.filter((c) => c.match_id === m.id);
       if (cs.length) {
         const n = (r) => cs.filter((c) => (r ? c.reponse === r : !c.reponse)).length;
-        bas = `<div class="pm-chiffres"><div><b class="ok">${n('present')}</b><span>présent${n('present') > 1 ? 's' : ''}</span></div><div><b class="non">${n('absent')}</b><span>absent${n('absent') > 1 ? 's' : ''}</span></div><div><b>${n('')}</b><span>sans réponse</span></div></div>
-          <a class="btn plein" href="#/match/${m.id}">Voir la convocation</a>`;
-      } else bas = `<a class="btn plein" href="#/convoquer/${m.id}">Convoquer les joueurs</a>`;
-    } else bas = `<a class="btn sec plein" href="#/match/${m.id}">Voir le match</a>`;
+        const mot = (k) => pluriel(n(k), k === 'present' ? 'présent' : 'absent').replace(/^\d+ /, '');
+        bas = `<div class="pm-chiffres"><div><b class="ok">${n('present')}</b><span>${mot('present')}</span></div><div><b class="non">${n('absent')}</b><span>${mot('absent')}</span></div><div><b>${n('')}</b><span>${tr('sans réponse')}</span></div></div>
+          <a class="btn plein" href="#/match/${m.id}">${tr('Voir la convocation')}</a>`;
+      } else bas = `<a class="btn plein" href="#/convoquer/${m.id}">${tr('Convoquer les joueurs')}</a>`;
+    } else bas = `<a class="btn sec plein" href="#/match/${m.id}">${tr('Voir le match')}</a>`;
     return `<section class="prochain-match"><div class="pm-voile">
-      <div class="pm-haut"><span class="pm-pilule">Prochain match · ${esc(titreCourt(m))}</span>${journee ? `<span class="pm-journee">${esc(cap(journee.toLowerCase()))}</span>` : ''}</div>
+      <div class="pm-haut"><span class="pm-pilule">${tr('Prochain match')} · ${esc(titreCourt(m))}</span>${journee ? `<span class="pm-journee">${tr('Journée {n}', { n: journee })}</span>` : ''}</div>
       <a class="pm-affiche" href="#/match/${m.id}">${m.domicile ? nous : eux}<span class="pm-vs">VS</span>${m.domicile ? eux : nous}</a>
       <div class="pm-date">${esc(jourLong(m.jour))}${m.heure ? ` · <span>${hm(m.heure)}</span>` : ''}</div>
-      <div class="pm-lieu">${esc(lieu)}${m.rdv ? ` · RDV ${hm(m.rdv)}` : ''}</div>
+      <div class="pm-lieu">${esc(lieu)}${m.rdv ? ` · ${tr('RDV')} ${hm(m.rdv)}` : ''}</div>
       ${bas}</div></section>`;
   }
   /* ---------- Classements FFF (demande de Vince, 23/12) ---------- */
   // Notre ligne : « ST POURCAIN S.C. », « ST POURCAIN S.C. 2 », « ST POURCAIN S.C. 15 » (U15 féminines)…
   const estNous = (nom) => /^ST[\s.-]+POURCAIN\b/i.test(String(nom || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim());
   const ligneNous = (c) => (c.lignes || []).find((l) => estNous(l.equipe));
-  const rangTexte = (r) => (r === 1 ? '1<sup>er</sup>' : `${r}<sup>e</sup>`);
+  const rangTexte = (r) => `${r}<sup>${rangSuffixe(r)}</sup>`;
   const compCourte = (s) => String(s || '').replace(/Départemental\s*(\d)/g, 'D$1');
   const ecartButs = (l) => { const d = (l.bp || 0) - (l.bc || 0); return d > 0 ? `+${d}` : d < 0 ? `−${-d}` : '0'; };
   const rangEquipe = (e) => (/\s2$|F8$/.test(String(e)) ? 2 : 1); // équipe 1 avant la 2, F11 avant F8
@@ -1044,21 +1090,21 @@
     const nous = ligneNous(c);
     const i = lg.indexOf(nous);
     const debut = Math.max(0, Math.min(i - 1, lg.length - 3));
-    return `<a class="cl-carte" href="#/classement/${enc(c.equipe)}" aria-label="Classement ${esc(c.equipe)} : ${nous.rang === 1 ? '1er' : `${nous.rang}e`} sur ${lg.length}">
+    return `<a class="cl-carte" href="#/classement/${enc(c.equipe)}" aria-label="${tr('Classement {e} : {r} sur {n}', { e: esc(c.equipe), r: `${nous.rang}${rangSuffixe(nous.rang)}`, n: lg.length })}">
       <div class="cl-haut"><b>${esc(c.equipe)}</b><span class="cl-rang">${rangTexte(nous.rang)}<small>/${lg.length}</small></span></div>
       <div class="cl-comp">${esc(compCourte(c.competition))}</div>
       <ol class="cl-mini">${lg.slice(debut, debut + 3).map((l) => `<li${l === nous ? ' class="nous"' : ''}><span class="r">${l.rang}</span><span class="n">${esc(l.equipe)}</span><span class="p">${l.pts}</span></li>`).join('')}</ol>
-      <div class="cl-bas">${pluriel(nous.pts, 'pt')} · ${pluriel(nous.j, 'match')} · ${nous.g} V ${nous.n} N ${nous.p} D</div></a>`;
+      <div class="cl-bas">${pluriel(nous.pts, 'pt')} · ${pluriel(nous.j, 'match')} · ${tr('{g} V {n} N {p} D', { g: nous.g, n: nous.n, p: nous.p })}</div></a>`;
   }
   // Une séance de la semaine, en carte (accueil) : on répond sans ouvrir la fiche.
   function carteSeance(e) {
     const miens = e.jour >= today() && !e.annule ? mesJoueursSeance(e) : [];
     const c = comptePresences(e);
     let bas = '';
-    if (e.annule) bas = `<span class="cs-annule">Annulé${e.note ? ` · ${esc(e.note)}` : ''}</span>`;
+    if (e.annule) bas = `<span class="cs-annule">${tr('Annulé')}${e.note ? ` · ${esc(e.note)}` : ''}</span>`;
     else if (miens.length) bas = miens.map((j) => `<div class="cs-pres"><span>${esc(j.prenom)}</span>${boutonsPresence(e, j)}</div>`).join('');
-    else if (c.total) bas = `<span class="discret">${c.oui} présent${c.oui > 1 ? 's' : ''} sur ${c.total}</span>`;
-    return `<div class="carte-seance${e.annule ? ' annulee' : ''}"><a href="#/seance/${e.id}"><span class="cs-quand">${esc(jourCourt(e.jour))} · ${hm(e.heure)}</span><b>Entraînement ${esc(catNom(e.categorie))}</b></a>${bas}</div>`;
+    else if (c.total) bas = `<span class="discret">${tr('{oui} sur {total}', { oui: pluriel(c.oui, 'présent'), total: c.total })}</span>`;
+    return `<div class="carte-seance${e.annule ? ' annulee' : ''}"><a href="#/seance/${e.id}"><span class="cs-quand">${esc(jourCourt(e.jour))} · ${hm(e.heure)}</span><b>${tr('Entraînement {c}', { c: esc(catNom(e.categorie)) })}</b></a>${bas}</div>`;
   }
 
   // Boutique et réseaux du club (demande de Vince, 20/12), en bas de l'accueil pour tout le monde.
@@ -1068,8 +1114,8 @@
     { ic: 'instagram', nom: 'Instagram', detail: '@scsp_foot', url: 'https://www.instagram.com/scsp_foot/' },
   ];
   function carteLiensClub() {
-    return `<h3 class="titre-section">Le club en ligne</h3><section class="carte liens-club">${LIENS_CLUB.map((l) => `<a class="lien-club ${l.ic}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">
-      <span class="ri">${IC[l.ic]}</span><span class="nom"><b>${esc(l.nom)}</b><small>${esc(l.detail)}</small></span><span class="ext">${IC.externe}</span></a>`).join('')}</section>`;
+    return `<h3 class="titre-section">${tr('Le club en ligne')}</h3><section class="carte liens-club">${LIENS_CLUB.map((l) => `<a class="lien-club ${l.ic}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">
+      <span class="ri">${IC[l.ic]}</span><span class="nom"><b>${esc(tr(l.nom))}</b><small>${esc(tr(l.detail))}</small></span><span class="ext">${IC.externe}</span></a>`).join('')}</section>`;
   }
 
   function banniereInstall() {
@@ -1077,51 +1123,51 @@
     if (autonome || stock.get('scsp.install.ferme')) return '';
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
     if (!ios && !S.installPrompt) return '';
-    return `<section class="carte installer"><p>${ios ? 'Installez l\'appli : touchez <b>Partager</b> puis <b>Sur l\'écran d\'accueil</b>.' : 'Installez l\'appli sur votre téléphone pour l\'ouvrir en un geste.'}</p>
-      ${ios ? '' : '<button class="btn petit" data-act="installer">Installer</button>'}
-      <button class="lien" data-act="fermer-install" aria-label="Fermer">Fermer</button></section>`;
+    return `<section class="carte installer"><p>${ios ? tr("Installez l'appli : touchez <b>Partager</b> puis <b>Sur l'écran d'accueil</b>.") : tr("Installez l'appli sur votre téléphone pour l'ouvrir en un geste.")}</p>
+      ${ios ? '' : `<button class="btn petit" data-act="installer">${tr('Installer')}</button>`}
+      <button class="lien" data-act="fermer-install">${tr('Fermer')}</button></section>`;
   }
 
   function boutonsReponse(c) {
     const d = `data-match="${c.match_id}" data-joueur="${c.joueur_id}"`;
-    return `<span class="rep"><button class="r-oui${c.reponse === 'present' ? ' on' : ''}" data-act="repondre" ${d} data-rep="present">Présent</button><button class="r-non${c.reponse === 'absent' ? ' on' : ''}" data-act="repondre" ${d} data-rep="absent">Absent</button></span>`;
+    return `<span class="rep"><button class="r-oui${c.reponse === 'present' ? ' on' : ''}" data-act="repondre" ${d} data-rep="present">${tr('Présent')}</button><button class="r-non${c.reponse === 'absent' ? ' on' : ''}" data-act="repondre" ${d} data-rep="absent">${tr('Absent')}</button></span>`;
   }
-  const etatReponse = (r) => (r === 'present' ? 'Présent' : r === 'absent' ? 'Absent' : 'Sans réponse');
+  const etatReponse = (r) => tr(r === 'present' ? 'Présent' : r === 'absent' ? 'Absent' : 'Sans réponse');
 
   /* ---------- Discussions ---------- */
   function vueDiscussions() {
     const lignes = fils().map((f) => {
       const last = S.last[f];
       const n = S.unread[f] || 0;
-      const contenu = last && last.photo ? `📷 Photo${last.texte ? ` · ${last.texte}` : ''}` : last ? last.texte : '';
-      const apercu = last ? esc(`${last.user_id === S.me.id ? 'Vous' : prenomDe(last.user_id)} : ${contenu.slice(0, 90)}`) : '<span class="discret">Aucun message</span>';
+      const contenu = last && last.photo ? `📷 ${tr('Photo')}${last.texte ? ` · ${last.texte}` : ''}` : last ? last.texte : '';
+      const apercu = last ? esc(`${last.user_id === S.me.id ? tr('Vous') : prenomDe(last.user_id)} : ${contenu.slice(0, 90)}`) : `<span class="discret">${tr('Aucun message')}</span>`;
       return `<a class="fil-ligne" href="#/fil/${enc(f)}">
         <div class="fil-avatar${f === 'general' ? ' gen' : f === 'bureau' ? ' bur' : f === 'communication' ? ' com' : ''}">${esc(filAbrev(f))}</div>
         <div class="fil-corps"><div class="fil-nom">${esc(filNom(f))}${badgeVeille(f)}</div><div class="fil-dernier">${apercu}</div></div>
         <div class="fil-droite">${last ? `<span class="fil-heure">${esc(quand(last.cree_le))}</span>` : ''}${n ? `<b class="pastille">${n > 99 ? '99+' : n}</b>` : ''}</div></a>`;
     }).join('');
     return {
-      titre: 'Discussions',
+      titre: tr('Discussions'),
       html: `<section class="carte liste-fils">${lignes}</section>
-        <p class="discret centre">Chaque catégorie a sa discussion : seuls ses joueurs, parents et coachs la voient, photos comprises (et ceux qui ont le droit communication, en lecture seule).</p>`,
+        <p class="discret centre">${tr('Chaque catégorie a sa discussion : seuls ses joueurs, parents et coachs la voient, photos comprises (et ceux qui ont le droit communication, en lecture seule).')}</p>`,
     };
   }
 
   function vueFil(r) {
     const fil = r.a;
-    if (!fils().includes(fil)) return { titre: 'Discussion', html: "<div class=\"vide\">Vous n'avez pas accès à cette discussion.</div>" };
+    if (!fils().includes(fil)) return { titre: tr('Discussion'), html: `<div class="vide">${tr("Vous n'avez pas accès à cette discussion.")}</div>` };
     if (!S.msgs[fil]) chargerFil(fil);
     if (S.envoi.fil !== fil) S.envoi = { fil, liste: [] };
     return {
       titre: filNom(fil),
-      action: { href: `#/photos/${enc(fil)}`, label: 'Photos de la discussion', icone: IC.galerie },
-      html: `<div class="fil" id="fil" data-fil="${esc(fil)}">${S.msgs[fil] ? filHtml(fil) : '<div class="vide">Chargement…</div>'}</div>
-        ${!peutEcrire(fil) ? '<p class="lecture-seule">Droit communication : vous lisez cette discussion pour y prendre des infos, sans pouvoir y écrire.</p>' : `<form class="saisie" data-form="message" autocomplete="off">
+      action: { href: `#/photos/${enc(fil)}`, label: tr('Photos de la discussion'), icone: IC.galerie },
+      html: `<div class="fil" id="fil" data-fil="${esc(fil)}">${S.msgs[fil] ? filHtml(fil) : `<div class="vide">${tr('Chargement…')}</div>`}</div>
+        ${!peutEcrire(fil) ? `<p class="lecture-seule">${tr('Droit communication : vous lisez cette discussion pour y prendre des infos, sans pouvoir y écrire.')}</p>` : `<form class="saisie" data-form="message" autocomplete="off">
           <div class="a-envoyer" id="a-envoyer"${S.envoi.liste.length ? '' : ' hidden'}>${aEnvoyerHtml()}</div>
           <div class="saisie-ligne">
-            <label class="ic joindre" title="Ajouter des photos">${IC.photo}<input type="file" accept="image/*" multiple data-change="photo-choisie" aria-label="Ajouter des photos"></label>
-            <textarea name="texte" rows="1" maxlength="2000" placeholder="Votre message…" aria-label="Votre message"></textarea>
-            <button class="ic envoyer" aria-label="Envoyer">${IC.send}</button>
+            <label class="ic joindre" title="${tr('Ajouter des photos')}">${IC.photo}<input type="file" accept="image/*" multiple data-change="photo-choisie" aria-label="${tr('Ajouter des photos')}"></label>
+            <textarea name="texte" rows="1" maxlength="2000" placeholder="${tr('Votre message…')}" aria-label="${tr('Votre message')}"></textarea>
+            <button class="ic envoyer" aria-label="${tr('Envoyer')}">${IC.send}</button>
           </div>
         </form>`}`,
       apres: () => { window.scrollTo(0, document.documentElement.scrollHeight); if (S.msgs[fil]) marquerLu(fil); },
@@ -1130,8 +1176,8 @@
 
   function filHtml(fil) {
     const liste = S.msgs[fil] || [];
-    let h = S.plus[fil] ? `<button class="lien plus" data-act="plus-anciens" data-fil="${esc(fil)}">Voir les messages précédents</button>` : '';
-    if (!liste.length) h += '<div class="vide">Aucun message pour l\'instant. Lancez la discussion !</div>';
+    let h = S.plus[fil] ? `<button class="lien plus" data-act="plus-anciens" data-fil="${esc(fil)}">${tr('Voir les messages précédents')}</button>` : '';
+    if (!liste.length) h += `<div class="vide">${tr("Aucun message pour l'instant. Lancez la discussion !")}</div>`;
     let jour = '';
     for (const m of liste) {
       const j = dateStr(new Date(m.cree_le));
@@ -1143,7 +1189,7 @@
         ${m.photo ? vignetteHtml(m, 'bulle-photo') : ''}
         ${m.texte ? `<div class="texte">${linkify(esc(m.texte))}</div>` : ''}
         <div class="heure">${heureIso(m.cree_le)}</div>
-        ${peut ? `<button class="suppr" data-act="suppr-msg" data-id="${m.id}">Supprimer</button>` : ''}</div>`;
+        ${peut ? `<button class="suppr" data-act="suppr-msg" data-id="${m.id}">${tr('Supprimer')}</button>` : ''}</div>`;
     }
     return h;
   }
@@ -1165,8 +1211,8 @@
   function vignetteHtml(m, classe) {
     const [w, h] = dimsPhoto(m.photo);
     const c = S.photos[m.photo];
-    return `<button type="button" class="${classe}" data-act="voir-photo" data-photo="${esc(m.photo)}" data-id="${m.id}" aria-label="Voir la photo">
-      <img alt="Photo de ${esc(prenomDe(m.user_id))}" width="${w}" height="${h}" data-photo="${esc(m.photo)}"${c ? ` src="${esc(c.url)}"` : ''}></button>`;
+    return `<button type="button" class="${classe}" data-act="voir-photo" data-photo="${esc(m.photo)}" data-id="${m.id}" aria-label="${tr('Voir la photo')}">
+      <img alt="${tr('Photo de {p}', { p: esc(prenomDe(m.user_id)) })}" width="${w}" height="${h}" data-photo="${esc(m.photo)}"${c ? ` src="${esc(c.url)}"` : ''}></button>`;
   }
   // Adresses temporaires (1 heure) des photos affichées, demandées par paquets.
   async function urlsPhotos(chemins) {
@@ -1198,12 +1244,12 @@
       src = await new Promise((ok, ko) => {
         const img = new Image();
         img.onload = () => ok(img);
-        img.onerror = () => ko(new Error(`« ${fichier.name} » n'a pas pu être lue : choisissez une photo JPEG ou PNG.`));
+        img.onerror = () => ko(new Error(tr('« {f} » n\'a pas pu être lue : choisissez une photo JPEG ou PNG.', { f: fichier.name })));
         img.src = URL.createObjectURL(fichier);
       });
     }
     const w0 = src.width || src.naturalWidth, h0 = src.height || src.naturalHeight;
-    if (!w0 || !h0) throw new Error(`« ${fichier.name} » n'a pas pu être lue.`);
+    if (!w0 || !h0) throw new Error(tr("« {f} » n'a pas pu être lue.", { f: fichier.name }));
     const k = Math.min(1, 1600 / Math.max(w0, h0));
     const w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
     const toile = document.createElement('canvas');
@@ -1214,14 +1260,14 @@
     ctx.drawImage(src, 0, 0, w, h);
     if (src.close) src.close();
     const blob = await new Promise((ok) => toile.toBlob(ok, 'image/jpeg', 0.82));
-    if (!blob) throw new Error(`« ${fichier.name} » n'a pas pu être préparée.`);
+    if (!blob) throw new Error(tr("« {f} » n'a pas pu être préparée.", { f: fichier.name }));
     const url = await new Promise((ok) => { const l = new FileReader(); l.onload = () => ok(l.result); l.readAsDataURL(blob); });
     return { blob, w, h, url };
   }
   function aEnvoyerHtml() {
-    return S.envoi.liste.map((p, i) => `<div class="a-env"><img src="${esc(p.url)}" alt="Photo ${i + 1} à envoyer">
-      <button type="button" class="retirer" data-act="retirer-photo" data-i="${i}" aria-label="Retirer cette photo">${IC.fermer}</button></div>`).join('')
-      + (S.envoi.liste.length ? `<span class="discret">${pluriel(S.envoi.liste.length, 'photo')} : ajoutez un mot si vous voulez, puis envoyez.</span>` : '');
+    return S.envoi.liste.map((p, i) => `<div class="a-env"><img src="${esc(p.url)}" alt="${tr('Photo {n} à envoyer', { n: i + 1 })}">
+      <button type="button" class="retirer" data-act="retirer-photo" data-i="${i}" aria-label="${tr('Retirer cette photo')}">${IC.fermer}</button></div>`).join('')
+      + (S.envoi.liste.length ? `<span class="discret">${tr('{n} : ajoutez un mot si vous voulez, puis envoyez.', { n: pluriel(S.envoi.liste.length, 'photo') })}</span>` : '');
   }
   function majAEnvoyer() {
     const box = document.getElementById('a-envoyer');
@@ -1245,17 +1291,17 @@
   }
   function vuePhotos(r) {
     const fil = r.a;
-    if (!fils().includes(fil)) return { titre: 'Photos', html: "<div class=\"vide\">Vous n'avez pas accès à ces photos.</div>" };
+    if (!fils().includes(fil)) return { titre: tr('Photos'), html: `<div class="vide">${tr("Vous n'avez pas accès à ces photos.")}</div>` };
     const g = S.galerie[fil];
     if (!g) { S.galerie[fil] = { liste: [], plus: false, charge: false }; chargerGalerie(fil); }
-    let h = `<p class="discret">Photos envoyées dans la discussion ${esc(filNom(fil))}. Seuls ses membres les voient.</p>`;
-    if (!g || !g.charge) h += '<div class="vide">Chargement…</div>';
-    else if (!g.liste.length) h += `<div class="vide">Aucune photo pour l'instant.<br><a href="#/fil/${enc(fil)}">Envoyer la première depuis la discussion</a> avec le bouton 📷.</div>`;
+    let h = `<p class="discret">${tr('Photos envoyées dans la discussion {f}. Seuls ses membres les voient.', { f: esc(filNom(fil)) })}</p>`;
+    if (!g || !g.charge) h += `<div class="vide">${tr('Chargement…')}</div>`;
+    else if (!g.liste.length) h += `<div class="vide">${tr("Aucune photo pour l'instant.")}<br>${tr('<a href="{lien}">Envoyer la première depuis la discussion</a> avec le bouton 📷.', { lien: `#/fil/${enc(fil)}` })}</div>`;
     else {
       h += `<div class="galerie">${g.liste.map((m) => vignetteHtml(m, 'g-photo')).join('')}</div>`;
-      if (g.plus) h += `<button class="lien plus" data-act="galerie-plus" data-fil="${esc(fil)}">Voir les photos plus anciennes</button>`;
+      if (g.plus) h += `<button class="lien plus" data-act="galerie-plus" data-fil="${esc(fil)}">${tr('Voir les photos plus anciennes')}</button>`;
     }
-    return { titre: `Photos · ${filNom(fil)}`, html: h };
+    return { titre: `${tr('Photos')} · ${filNom(fil)}`, html: h };
   }
 
   // Visionneuse plein écran, avec photo précédente / suivante dans la page.
@@ -1277,7 +1323,7 @@
       box.id = 'visio';
       box.setAttribute('role', 'dialog');
       box.setAttribute('aria-modal', 'true');
-      box.setAttribute('aria-label', 'Photo');
+      box.setAttribute('aria-label', tr('Photo'));
       document.body.appendChild(box);
     }
     afficherPhoto();
@@ -1291,15 +1337,15 @@
     const n = visio.liste.length;
     const c = S.photos[chemin];
     box.innerHTML = `<div class="visio-haut">
-        <div class="visio-info">${m ? `<b>${esc(nomDe(m.user_id))}</b><span>${esc(jourLong(dateStr(new Date(m.cree_le))))} à ${heureIso(m.cree_le)}${n > 1 ? ` · ${visio.i + 1}/${n}` : ''}</span>` : ''}</div>
-        ${m && (m.user_id === S.me.id || isDir()) ? `<button class="visio-suppr" data-act="suppr-msg" data-id="${m.id}">Supprimer</button>` : ''}
-        <button class="ic" data-act="visio-dl" aria-label="Enregistrer la photo">${IC.dl}</button>
-        <button class="ic" data-act="visio-fermer" aria-label="Fermer">${IC.fermer}</button>
+        <div class="visio-info">${m ? `<b>${esc(nomDe(m.user_id))}</b><span>${tr('{j} à {h}', { j: esc(jourLong(dateStr(new Date(m.cree_le)))), h: heureIso(m.cree_le) })}${n > 1 ? ` · ${visio.i + 1}/${n}` : ''}</span>` : ''}</div>
+        ${m && (m.user_id === S.me.id || isDir()) ? `<button class="visio-suppr" data-act="suppr-msg" data-id="${m.id}">${tr('Supprimer')}</button>` : ''}
+        <button class="ic" data-act="visio-dl" aria-label="${tr('Enregistrer la photo')}">${IC.dl}</button>
+        <button class="ic" data-act="visio-fermer" aria-label="${tr('Fermer')}">${IC.fermer}</button>
       </div>
-      <div class="visio-image" data-act="visio-fond"><img alt="Photo" width="${w}" height="${h}" data-photo="${esc(chemin)}"${c ? ` src="${esc(c.url)}"` : ''}></div>
+      <div class="visio-image" data-act="visio-fond"><img alt="${tr('Photo')}" width="${w}" height="${h}" data-photo="${esc(chemin)}"${c ? ` src="${esc(c.url)}"` : ''}></div>
       ${m && m.texte ? `<div class="visio-texte">${linkify(esc(m.texte))}</div>` : ''}
-      ${n > 1 ? `<button class="ic visio-nav prec" data-act="visio-prec" aria-label="Photo précédente"${visio.i ? '' : ' disabled'}>${IC.prec}</button>
-        <button class="ic visio-nav suiv" data-act="visio-suiv" aria-label="Photo suivante"${visio.i < n - 1 ? '' : ' disabled'}>${IC.suiv}</button>` : ''}`;
+      ${n > 1 ? `<button class="ic visio-nav prec" data-act="visio-prec" aria-label="${tr('Photo précédente')}"${visio.i ? '' : ' disabled'}>${IC.prec}</button>
+        <button class="ic visio-nav suiv" data-act="visio-suiv" aria-label="${tr('Photo suivante')}"${visio.i < n - 1 ? '' : ' disabled'}>${IC.suiv}</button>` : ''}`;
     document.body.classList.add('visio-ouverte');
     remplirPhotos(box);
     const fermerBtn = box.querySelector('[data-act="visio-fermer"]');
@@ -1346,23 +1392,23 @@
       ...seances.map((e) => ({ jour: e.jour, heure: hhmm(e.heure), html: () => ligneSeance(e, false) })),
     ].sort((a, b) => (avenir ? 1 : -1) * (a.jour.localeCompare(b.jour) || a.heure.localeCompare(b.heure)));
 
-    let h = `<div class="segment"><button class="${avenir ? 'on' : ''}" data-act="cal-mode" data-mode="avenir">À venir</button><button class="${c.mode === 'resultats' ? 'on' : ''}" data-act="cal-mode" data-mode="resultats">Résultats</button></div>`;
+    let h = `<div class="segment"><button class="${avenir ? 'on' : ''}" data-act="cal-mode" data-mode="avenir">${tr('À venir')}</button><button class="${c.mode === 'resultats' ? 'on' : ''}" data-act="cal-mode" data-mode="resultats">${tr('Résultats')}</button></div>`;
     if (avenir) {
       h += `<div class="puces">${[['tout', 'Tout'], ['matchs', 'Matchs'], ['entr', 'Entraînements']]
-        .map(([k, l]) => `<button class="puce${c.type === k ? ' on' : ''}" data-act="cal-type" data-type="${k}">${l}</button>`).join('')}</div>`;
+        .map(([k, l]) => `<button class="puce${c.type === k ? ' on' : ''}" data-act="cal-type" data-type="${k}">${tr(l)}</button>`).join('')}</div>`;
     }
     // Entraînements : par catégorie (Seniors = équipes 1 et 2) ; matchs : par catégorie ou par équipe.
-    const optCats = S.cats.filter((x) => !x.en_veille || x.id === c.filtre.slice(4)).map((x) => opt(`cat:${x.id}`, x.nom, c.filtre)).join('');
+    const optCats = S.cats.filter((x) => !x.en_veille || x.id === c.filtre.slice(4)).map((x) => opt(`cat:${x.id}`, tr(x.nom), c.filtre)).join('');
     const optEquipes = equipesListe().map((e) => opt(e, e, c.filtre)).join('');
-    h += `<div class="filtres"><select data-change="cal-filtre" aria-label="${avenir && c.type === 'entr' ? 'Catégorie' : 'Catégorie ou équipe'}">
-        ${aDesCats ? opt('mes', 'Mes équipes', c.filtre) : ''}${opt('tout', 'Tout le club', c.filtre)}
-        ${avenir && c.type === 'entr' ? optCats : `<optgroup label="Catégories">${optCats}</optgroup><optgroup label="Équipes">${optEquipes}</optgroup>`}</select></div>`;
+    h += `<div class="filtres"><select data-change="cal-filtre" aria-label="${avenir && c.type === 'entr' ? tr('Catégorie') : tr('Catégorie ou équipe')}">
+        ${aDesCats ? opt('mes', tr('Mes équipes'), c.filtre) : ''}${opt('tout', tr('Tout le club'), c.filtre)}
+        ${avenir && c.type === 'entr' ? optCats : `<optgroup label="${tr('Catégories')}">${optCats}</optgroup><optgroup label="${tr('Équipes')}">${optEquipes}</optgroup>`}</select></div>`;
     if (coachCats().length) {
-      h += `<div class="boutons ajout-agenda"><a class="btn sec petit" href="#/entrainement">+ Entraînement</a><a class="btn sec petit" href="#/nouveau">+ Match ou événement</a></div>`;
+      h += `<div class="boutons ajout-agenda"><a class="btn sec petit" href="#/entrainement">${tr('+ Entraînement')}</a><a class="btn sec petit" href="#/nouveau">${tr('+ Match ou événement')}</a></div>`;
     }
     if (!items.length) {
       const vide = !avenir ? 'Pas encore de résultat.' : c.type === 'entr' ? "Pas d'entraînement programmé pour le moment." : 'Rien de prévu.';
-      return { titre: 'Agenda', html: `${h}<div class="vide">${vide}</div>` };
+      return { titre: tr('Agenda'), html: `${h}<div class="vide">${tr(vide)}</div>` };
     }
     let jour = '';
     let ouvert = false;
@@ -1376,18 +1422,18 @@
       h += it.html();
     }
     if (ouvert) h += '</section>';
-    return { titre: 'Agenda', html: h };
+    return { titre: tr('Agenda'), html: h };
   }
 
   function ligneSeance(e, avecDate) {
     const c = comptePresences(e);
     const miens = e.jour >= today() && !e.annule ? mesJoueursSeance(e) : [];
-    const droite = e.annule ? '<span class="badge annule">Annulé</span>'
-      : (isCoach(e.categorie) || !miens.length) && c.total ? `<span class="conv-mini">${c.oui}/${c.total} prés.</span>` : '';
+    const droite = e.annule ? `<span class="badge annule">${tr('Annulé')}</span>`
+      : (isCoach(e.categorie) || !miens.length) && c.total ? `<span class="conv-mini">${c.oui}/${c.total} ${tr('prés.')}</span>` : '';
     let h = `<div class="ligne-seance${e.annule ? ' annulee' : ''}"><a class="ligne-match" href="#/seance/${e.id}">
       <div class="lm-heure">${hm(e.heure)}${avecDate ? `<small>${esc(jourCourt(e.jour))}</small>` : ''}</div>
-      <div class="lm-corps"><div class="lm-haut"><span>Entraînement ${esc(catNom(e.categorie))}</span></div>
-        <div class="lm-adv">${esc(lieuCourt(e.lieu) || 'Lieu à préciser')}</div>
+      <div class="lm-corps"><div class="lm-haut"><span>${tr('Entraînement {c}', { c: esc(catNom(e.categorie)) })}</span></div>
+        <div class="lm-adv">${esc(lieuCourt(e.lieu) || tr('Lieu à préciser'))}</div>
         <div class="lm-comp">${esc(horaire(e))}${e.note ? ` · ${esc(e.note)}` : ''}</div></div>
       <div class="lm-droite">${droite}</div></a>`;
     for (const j of miens) h += `<div class="pres-ligne"><span>${esc(j.prenom)}</span>${boutonsPresence(e, j)}</div>`;
@@ -1397,26 +1443,26 @@
   /* ---------- Fiche entraînement ---------- */
   function vueSeance(r) {
     const e = parId(S.entr, r.a);
-    if (!e) return { titre: 'Entraînement', html: '<div class="vide">Cette séance n\'existe plus.</div>' };
+    if (!e) return { titre: tr('Entraînement'), html: `<div class="vide">${tr("Cette séance n'existe plus.")}</div>` };
     const gere = isCoach(e.categorie);
     const futur = e.jour >= today();
-    let h = `<section class="carte entete-match"><div class="em-type">Entraînement ${e.annule ? '<span class="badge annule">Annulé</span>' : ''}</div>
+    let h = `<section class="carte entete-match"><div class="em-type">${tr('Entraînement')} ${e.annule ? `<span class="badge annule">${tr('Annulé')}</span>` : ''}</div>
       <div class="em-affiche petit">${esc(catNom(e.categorie))}</div>
       <div class="em-date">${esc(jourLong(e.jour))} · ${esc(horaire(e))}</div>
       ${e.note ? `<div class="em-note">${linkify(esc(e.note))}</div>` : ''}</section>`;
-    h += `<section class="carte"><h3>Lieu</h3>${e.lieu ? `<p>${esc(e.lieu)}</p><div class="boutons"><a class="btn sec" href="https://www.google.com/maps/dir/?api=1&amp;destination=${enc(e.lieu)}" target="_blank" rel="noopener">Itinéraire</a></div>` : '<p class="discret">Lieu à préciser.</p>'}</section>`;
+    h += `<section class="carte"><h3>${tr('Lieu')}</h3>${e.lieu ? `<p>${esc(e.lieu)}</p><div class="boutons"><a class="btn sec" href="https://www.google.com/maps/dir/?api=1&amp;destination=${enc(e.lieu)}" target="_blank" rel="noopener">${tr('Itinéraire')}</a></div>` : `<p class="discret">${tr('Lieu à préciser.')}</p>`}</section>`;
 
     const miens = futur && !e.annule ? mesJoueursSeance(e) : [];
     if (miens.length && !gere) {
-      h += `<section class="carte"><h3>${miens.length > 1 ? 'Mes réponses' : 'Ma réponse'}</h3>${miens.map((j) => `<div class="pres-ligne seule"><span>${esc(nomJoueur(j))}</span>${boutonsPresence(e, j)}</div>`).join('')}</section>`;
+      h += `<section class="carte"><h3>${tr(miens.length > 1 ? 'Mes réponses' : 'Ma réponse')}</h3>${miens.map((j) => `<div class="pres-ligne seule"><span>${esc(nomJoueur(j))}</span>${boutonsPresence(e, j)}</div>`).join('')}</section>`;
     }
 
     const js = joueursCat(e.categorie);
     if (js.length && (gere || myCats().includes(e.categorie))) {
       const c = comptePresences(e);
       const peut = gere && futur && !e.annule;
-      h += `<section class="carte"><h3>Présences <span class="compte">${pluriel(c.total, 'joueur')}</span></h3>
-        <div class="resume"><span class="ok">${pluriel(c.oui, 'présent')}</span><span class="non">${pluriel(c.non, 'absent')}</span><span class="att">${c.sans} sans réponse</span></div><ul class="conv">`;
+      h += `<section class="carte"><h3>${tr('Présences')} <span class="compte">${pluriel(c.total, 'joueur')}</span></h3>
+        <div class="resume"><span class="ok">${pluriel(c.oui, 'présent')}</span><span class="non">${pluriel(c.non, 'absent')}</span><span class="att">${tr('{n} sans réponse', { n: c.sans })}</span></div><ul class="conv">`;
       for (const j of js) {
         const p = presDe(e.id, j.id);
         h += `<li class="${p ? p.reponse : 'attente'}"><span class="nom">${esc(nomJoueur(j))}</span>${peut ? boutonsPresence(e, j) : `<span class="etat">${etatReponse(p && p.reponse)}</span>`}</li>`;
@@ -1424,13 +1470,13 @@
       h += '</ul></section>';
     }
     if (gere) {
-      h += `<section class="carte"><h3>Gestion</h3><div class="boutons">
-        <a class="btn sec" href="#/modif-seance/${e.id}">Modifier</a>
-        ${futur ? `<button class="btn sec" data-act="annuler-seance" data-id="${e.id}">${e.annule ? 'Rétablir la séance' : 'Annuler la séance'}</button>` : ''}
-        <button class="btn danger" data-act="suppr-seance" data-id="${e.id}" data-portee="une">Supprimer</button>
-        ${e.serie ? `<button class="btn danger" data-act="suppr-seance" data-id="${e.id}" data-portee="suite">Supprimer celle-ci et les suivantes</button>` : ''}</div></section>`;
+      h += `<section class="carte"><h3>${tr('Gestion')}</h3><div class="boutons">
+        <a class="btn sec" href="#/modif-seance/${e.id}">${tr('Modifier')}</a>
+        ${futur ? `<button class="btn sec" data-act="annuler-seance" data-id="${e.id}">${tr(e.annule ? 'Rétablir la séance' : 'Annuler la séance')}</button>` : ''}
+        <button class="btn danger" data-act="suppr-seance" data-id="${e.id}" data-portee="une">${tr('Supprimer')}</button>
+        ${e.serie ? `<button class="btn danger" data-act="suppr-seance" data-id="${e.id}" data-portee="suite">${tr('Supprimer celle-ci et les suivantes')}</button>` : ''}</div></section>`;
     }
-    return { titre: `Entraînement ${catNom(e.categorie)}`, html: h };
+    return { titre: tr('Entraînement {c}', { c: catNom(e.categorie) }), html: h };
   }
 
   function vueFormSeance(r) {
@@ -1467,7 +1513,7 @@
       <div class="lm-corps"><div class="lm-haut"><span>${esc(titreCourt(m))}</span>${badgeLieu(m)}</div>
         <div class="lm-adv">${esc(adversaireTexte(m))}</div>
         ${m.competition ? `<div class="lm-comp">${esc(m.competition)}</div>` : ''}</div>
-      <div class="lm-droite">${scoreHtml(m)}${manque ? `<span class="besoin">${pluriel(manque, 'bénévole')}</span>` : ''}${cs.length && m.jour >= today() ? `<span class="conv-mini">${oui}/${cs.length} prés.</span>` : ''}</div></a>`;
+      <div class="lm-droite">${scoreHtml(m)}${manque ? `<span class="besoin">${pluriel(manque, 'bénévole')}</span>` : ''}${cs.length && m.jour >= today() ? `<span class="conv-mini">${oui}/${cs.length} ${tr('prés.')}</span>` : ''}</div></a>`;
   }
 
   /* ---------- Fiche match ---------- */
@@ -1475,29 +1521,30 @@
   function vueClassement(r) {
     const tous = classementsTries(null);
     const c = tous.find((x) => x.equipe === r.a) || tous[0];
-    if (!c) return { titre: 'Classement', html: '<div class="vide">Pas encore de classement pour nos équipes.</div>' };
+    if (!c) return { titre: tr('Classement'), html: `<div class="vide">${tr('Pas encore de classement pour nos équipes.')}</div>` };
     const lg = c.lignes;
     const nous = ligneNous(c);
     let h = `<div class="puces">${tous.map((x) => `<a class="puce${x === c ? ' on' : ''}" href="#/classement/${enc(x.equipe)}">${esc(x.equipe)}</a>`).join('')}</div>`;
     h += `<section class="carte cl-entete"><div><div class="cl-eq">${esc(c.equipe)}</div><div class="discret">${esc(c.competition)}</div></div>
-      <div class="cl-place"><b>${rangTexte(nous.rang)}</b><span>sur ${lg.length} · ${pluriel(nous.pts, 'pt')}</span></div></section>`;
+      <div class="cl-place"><b>${rangTexte(nous.rang)}</b><span>${tr('sur {n}', { n: lg.length })} · ${pluriel(nous.pts, 'pt')}</span></div></section>`;
+    const col = (court, long) => `<th scope="col" title="${tr(long)}">${tr(court)}</th>`;
     h += `<section class="carte cl-table"><table>
-      <thead><tr><th class="r" scope="col">#</th><th class="n" scope="col">Équipe</th><th scope="col" title="Points">Pts</th><th scope="col" title="Matchs joués">J</th><th scope="col" title="Victoires">V</th><th scope="col" title="Nuls">N</th><th scope="col" title="Défaites">D</th><th scope="col" title="Différence de buts">Diff</th></tr></thead>
+      <thead><tr><th class="r" scope="col">#</th><th class="n" scope="col">${tr('Équipe')}</th>${col('Pts', 'Points')}${col('J', 'Matchs joués')}${col('V', 'Victoires')}${col('N', 'Nuls')}${col('D', 'Défaites')}${col('Diff', 'Différence de buts')}</tr></thead>
       <tbody>${lg.map((l) => `<tr${l === nous ? ' class="nous"' : ''}><td class="r">${l.rang}</td>
         <td class="n"><span class="cl-club">${l === nous ? '<img class="cl-logo" src="logos/scsp.png" alt="">' : blasonAdv(l.equipe, 'cl-logo')}<span>${esc(l.equipe)}</span></span></td>
         <td class="pts">${l.pts}</td><td>${l.j}</td><td>${l.g}</td><td>${l.n}</td><td>${l.p}</td><td>${ecartButs(l)}</td></tr>`).join('')}</tbody></table></section>`;
     const notes = [
       ...lg.filter((l) => l.f > 0).map((l) => `${esc(l.equipe)} : ${pluriel(l.f, 'forfait')}`),
-      ...lg.filter((l) => l.pen > 0).map((l) => `${esc(l.equipe)} : ${pluriel(l.pen, 'point')} de pénalité`),
+      ...lg.filter((l) => l.pen > 0).map((l) => `${esc(l.equipe)} : ${tr('{n} de pénalité', { n: pluriel(l.pen, 'point') })}`),
     ];
-    const maj = c.maj_le ? ` au ${fDate.format(new Date(c.maj_le))}` : '';
-    h += `<p class="discret cl-note">Classement de la FFF${maj}, sous réserve d'homologation.${notes.length ? `<br>${notes.join(' · ')}.` : ''}</p>`;
-    return { titre: 'Classement', html: h };
+    const maj = c.maj_le ? tr(' au {d}', { d: fDate.format(new Date(c.maj_le)) }) : '';
+    h += `<p class="discret cl-note">${tr("Classement de la FFF{maj}, sous réserve d'homologation.", { maj })}${notes.length ? `<br>${notes.join(' · ')}.` : ''}</p>`;
+    return { titre: tr('Classement'), html: h };
   }
 
   function vueMatch(r) {
     const m = parId(S.matchs, r.a);
-    if (!m) return { titre: 'Match', html: '<div class="vide">Ce match n\'existe plus.</div>' };
+    if (!m) return { titre: tr('Match'), html: `<div class="vide">${tr("Ce match n'existe plus.")}</div>` };
     const gere = isCoach(m.categorie);
     let h = '<section class="carte entete-match">';
     h += `<div class="em-type">${esc(m.type === 'Match' ? m.equipe : titreCourt(m))} ${badgeLieu(m)}</div>`;
@@ -1510,28 +1557,28 @@
       h += `<div class="em-affiche petit">${esc(adversaireTexte(m))}</div>`;
     }
     h += `<div class="em-date">${esc(jourLong(m.jour))}${m.heure ? ` · ${hm(m.heure)}` : ''}</div>`;
-    if (m.rdv) h += `<div class="em-rdv">Rendez-vous à ${hm(m.rdv)}</div>`;
+    if (m.rdv) h += `<div class="em-rdv">${tr('Rendez-vous à {h}', { h: hm(m.rdv) })}</div>`;
     if (m.competition) h += `<div class="em-comp">${esc(m.competition)}</div>`;
     if (m.note) h += `<div class="em-note">${linkify(esc(m.note))}</div>`;
     h += '</section>';
 
     if (m.lieu || lienFFF(m)) {
-      h += `<section class="carte"><h3>Lieu</h3>${m.lieu ? `<p>${esc(m.lieu)}</p>` : '<p class="discret">Adresse non indiquée.</p>'}
-        <div class="boutons">${m.lieu ? `<a class="btn sec" href="https://www.google.com/maps/dir/?api=1&amp;destination=${enc(m.lieu)}" target="_blank" rel="noopener">Itinéraire</a>` : ''}${lienFFF(m)}</div></section>`;
+      h += `<section class="carte"><h3>${tr('Lieu')}</h3>${m.lieu ? `<p>${esc(m.lieu)}</p>` : `<p class="discret">${tr('Adresse non indiquée.')}</p>`}
+        <div class="boutons">${m.lieu ? `<a class="btn sec" href="https://www.google.com/maps/dir/?api=1&amp;destination=${enc(m.lieu)}" target="_blank" rel="noopener">${tr('Itinéraire')}</a>` : ''}${lienFFF(m)}</div></section>`;
     }
     if (m.type === 'Match' && m.jour >= today()) {
       const txt = m.arbitre_designe ? 'Arbitre central désigné par le district.'
         : m.domicile ? "Pas d'arbitre désigné pour l'instant : un bénévole du club peut arbitrer."
           : "Pas d'arbitre désigné pour l'instant.";
-      h += `<section class="carte"><h3>Arbitrage</h3><p>${txt}</p></section>`;
+      h += `<section class="carte"><h3>${tr('Arbitrage')}</h3><p>${tr(txt)}</p></section>`;
     }
     h += sectionBenevoles(m);
     h += sectionConvocation(m);
     if (gere) {
-      h += `<section class="carte"><h3>Gestion</h3><div class="boutons">
-        <a class="btn sec" href="#/modifier/${m.id}">Modifier${m.jour < today() ? ' / score' : ''}</a>
-        ${m.categorie && m.jour >= today() ? `<a class="btn sec" href="#/convoquer/${m.id}">Convoquer</a>` : ''}
-        ${isDir() ? `<button class="btn danger" data-act="suppr-match" data-id="${m.id}">Supprimer</button>` : ''}</div></section>`;
+      h += `<section class="carte"><h3>${tr('Gestion')}</h3><div class="boutons">
+        <a class="btn sec" href="#/modifier/${m.id}">${tr(m.jour < today() ? 'Modifier / score' : 'Modifier')}</a>
+        ${m.categorie && m.jour >= today() ? `<a class="btn sec" href="#/convoquer/${m.id}">${tr('Convoquer')}</a>` : ''}
+        ${isDir() ? `<button class="btn danger" data-act="suppr-match" data-id="${m.id}">${tr('Supprimer')}</button>` : ''}</div></section>`;
     }
     return { titre: titreCourt(m), html: h };
   }
@@ -1543,26 +1590,27 @@
     if (!postes.length && !hors.length) return '';
     const passe = m.jour < today();
     if (passe && !inscrits.length) return '';
-    let h = `<section class="carte"><h3>${passe ? 'Merci aux bénévoles' : 'Bénévoles'}</h3>`;
+    let h = `<section class="carte"><h3>${tr(passe ? 'Merci aux bénévoles' : 'Bénévoles')}</h3>`;
     for (const p of postes) {
       const liste = inscrits.filter((b) => b.poste === p);
       if (passe && !liste.length) continue;
       const reste = placesPoste(p) - liste.length;
       const moi = liste.some((b) => b.user_id === S.me.id);
-      h += `<div class="poste"><div class="p-tete"><b>${esc(p)}</b>${passe ? '' : `<span class="${reste > 0 ? 'manque' : 'ok'}">${reste > 0 ? `${pluriel(reste, 'place')} libre${reste > 1 ? 's' : ''}` : 'Complet'}</span>`}</div>`;
+      const libres = anglais() ? `${pluriel(reste, 'place')} ${tr('libre')}` : `${pluriel(reste, 'place')} libre${reste > 1 ? 's' : ''}`;
+      h += `<div class="poste"><div class="p-tete"><b>${esc(tr(p))}</b>${passe ? '' : `<span class="${reste > 0 ? 'manque' : 'ok'}">${reste > 0 ? libres : tr('Complet')}</span>`}</div>`;
       if (liste.length) {
-        h += `<ul class="noms">${liste.map((b) => `<li>${esc(nomDe(b.user_id))}${!passe && (b.user_id === S.me.id || isDir()) ? ` <button class="lien" data-act="desinscrire" data-id="${b.id}">retirer</button>` : ''}</li>`).join('')}</ul>`;
+        h += `<ul class="noms">${liste.map((b) => `<li>${esc(nomDe(b.user_id))}${!passe && (b.user_id === S.me.id || isDir()) ? ` <button class="lien" data-act="desinscrire" data-id="${b.id}">${tr('retirer')}</button>` : ''}</li>`).join('')}</ul>`;
       }
-      if (!passe && reste > 0 && !moi) h += `<button class="btn petit" data-act="inscrire" data-match="${m.id}" data-poste="${esc(p)}">Je m'inscris</button>`;
+      if (!passe && reste > 0 && !moi) h += `<button class="btn petit" data-act="inscrire" data-match="${m.id}" data-poste="${esc(p)}">${tr("Je m'inscris")}</button>`;
       if (!passe && reste > 0 && isDir()) {
         const dispo = comptesValides().filter((c) => !liste.some((b) => b.user_id === c.id));
-        h += `<div class="ajout"><select aria-label="Personne à inscrire"><option value="">Inscrire quelqu'un…</option>${dispo.map((c) => opt(c.id, nomComplet(c), '')).join('')}</select>
-          <button class="btn sec petit" data-act="inscrire-autre" data-match="${m.id}" data-poste="${esc(p)}">Inscrire</button></div>`;
+        h += `<div class="ajout"><select aria-label="${tr('Personne à inscrire')}"><option value="">${tr("Inscrire quelqu'un…")}</option>${dispo.map((c) => opt(c.id, nomComplet(c), '')).join('')}</select>
+          <button class="btn sec petit" data-act="inscrire-autre" data-match="${m.id}" data-poste="${esc(p)}">${tr('Inscrire')}</button></div>`;
       }
       h += '</div>';
     }
     if (hors.length) {
-      h += `<div class="poste hors-besoin"><p>Inscriptions qui ne sont plus nécessaires :</p><ul class="noms">${hors.map((b) => `<li>${esc(b.poste)} : ${esc(nomDe(b.user_id))}${b.user_id === S.me.id || isDir() ? ` <button class="lien" data-act="desinscrire" data-id="${b.id}">retirer</button>` : ''}</li>`).join('')}</ul></div>`;
+      h += `<div class="poste hors-besoin"><p>${tr('Inscriptions qui ne sont plus nécessaires :')}</p><ul class="noms">${hors.map((b) => `<li>${esc(tr(b.poste))} : ${esc(nomDe(b.user_id))}${b.user_id === S.me.id || isDir() ? ` <button class="lien" data-act="desinscrire" data-id="${b.id}">${tr('retirer')}</button>` : ''}</li>`).join('')}</ul></div>`;
     }
     return `${h}</section>`;
   }
@@ -1577,20 +1625,20 @@
     const passe = m.jour < today();
     if (!convs.length) {
       if (passe) return '';
-      return `<section class="carte"><h3>Convocation</h3><p class="discret">Pas encore de convocation.</p>${coach ? `<a class="btn" href="#/convoquer/${m.id}">Convoquer des joueurs</a>` : ''}</section>`;
+      return `<section class="carte"><h3>${tr('Convocation')}</h3><p class="discret">${tr('Pas encore de convocation.')}</p>${coach ? `<a class="btn" href="#/convoquer/${m.id}">${tr('Convoquer des joueurs')}</a>` : ''}</section>`;
     }
     const rows = convs.map((c) => ({ c, j: parId(S.joueurs, c.joueur_id) })).filter((x) => x.j).sort((a, b) => byNomP(a.j, b.j));
     const n = { present: 0, absent: 0, attente: 0 };
     rows.forEach((x) => { n[x.c.reponse || 'attente'] += 1; });
-    let h = `<section class="carte"><h3>Convocation <span class="compte">${pluriel(rows.length, 'joueur')}</span></h3>
-      <div class="resume"><span class="ok">${pluriel(n.present, 'présent')}</span><span class="non">${pluriel(n.absent, 'absent')}</span><span class="att">${n.attente} sans réponse</span></div><ul class="conv">`;
+    let h = `<section class="carte"><h3>${tr('Convocation')} <span class="compte">${pluriel(rows.length, 'joueur')}</span></h3>
+      <div class="resume"><span class="ok">${pluriel(n.present, 'présent')}</span><span class="non">${pluriel(n.absent, 'absent')}</span><span class="att">${tr('{n} sans réponse', { n: n.attente })}</span></div><ul class="conv">`;
     for (const { c, j } of rows) {
       const peut = !passe && (coach || miens.has(j.id));
       h += `<li class="${c.reponse || 'attente'}"><span class="nom">${esc(nomJoueur(j))}</span>${peut ? boutonsReponse(c) : `<span class="etat">${etatReponse(c.reponse)}</span>`}</li>`;
     }
     h += '</ul>';
     if (coach && !passe) {
-      h += `<div class="boutons"><a class="btn sec" href="#/convoquer/${m.id}">Modifier la convocation</a><button class="btn sec" data-act="copier-conv" data-id="${m.id}">Copier le texte</button></div>`;
+      h += `<div class="boutons"><a class="btn sec" href="#/convoquer/${m.id}">${tr('Modifier la convocation')}</a><button class="btn sec" data-act="copier-conv" data-id="${m.id}">${tr('Copier le texte')}</button></div>`;
     }
     return `${h}</section>`;
   }
@@ -1598,20 +1646,20 @@
   /* ---------- Convoquer ---------- */
   function vueConvoquer(r) {
     const m = parId(S.matchs, r.a);
-    if (!m || !m.categorie || !isCoach(m.categorie)) return { titre: 'Convocation', html: '<div class="vide">Réservé aux coachs de la catégorie.</div>' };
+    if (!m || !m.categorie || !isCoach(m.categorie)) return { titre: tr('Convocation'), html: `<div class="vide">${tr('Réservé aux coachs de la catégorie.')}</div>` };
     const joueurs = S.joueurs.filter((j) => j.categorie === m.categorie).sort(byNumNom);
     const deja = new Set(S.conv.filter((c) => c.match_id === m.id).map((c) => c.joueur_id));
     const h = `<section class="carte"><h3>${esc(titreCourt(m))} · ${esc(jourCourt(m.jour))}${m.heure ? ` ${hm(m.heure)}` : ''}</h3><p class="discret">${esc(adversaireTexte(m))}</p></section>
       <form class="carte" data-form="convoquer" data-id="${m.id}">
-        ${joueurs.length ? '<div class="tout"><button type="button" class="lien" data-act="cocher" data-val="1">Tout cocher</button> · <button type="button" class="lien" data-act="cocher" data-val="">Tout décocher</button></div>'
-    : `<p class="vide">Aucun joueur en ${esc(catNom(m.categorie))}. Ajoutez-les d'abord dans l'onglet Équipes.</p>`}
-        <ul class="cases">${joueurs.map((j) => `<li><label><input type="checkbox" name="j" value="${j.id}"${deja.has(j.id) ? ' checked' : ''}> <span>${j.numero != null ? `${j.numero}. ` : ''}${esc(nomJoueur(j))}${j.poste ? ` <span class="discret">${esc(j.poste)}</span>` : ''}</span></label></li>`).join('')}</ul>
-        <label class="champ"><span>Heure de rendez-vous</span><input type="time" name="rdv" value="${hhmm(m.rdv)}"></label>
-        <label class="champ"><span>Infos pour les joueurs (facultatif)</span><textarea name="note" rows="2" maxlength="1000" placeholder="ex. Prévoir les chaussures stabilisées">${esc(m.note)}</textarea></label>
-        ${peutEcrire(m.categorie) ? `<label class="coche"><input type="checkbox" name="annoncer"${deja.size ? '' : ' checked'}> <span>Annoncer la convocation dans la discussion ${esc(catNom(m.categorie))}</span></label>` : ''}
-        <button class="btn plein">Enregistrer la convocation</button>
+        ${joueurs.length ? `<div class="tout"><button type="button" class="lien" data-act="cocher" data-val="1">${tr('Tout cocher')}</button> · <button type="button" class="lien" data-act="cocher" data-val="">${tr('Tout décocher')}</button></div>`
+    : `<p class="vide">${tr("Aucun joueur en {c}. Ajoutez-les d'abord dans l'onglet Équipes.", { c: esc(catNom(m.categorie)) })}</p>`}
+        <ul class="cases">${joueurs.map((j) => `<li><label><input type="checkbox" name="j" value="${j.id}"${deja.has(j.id) ? ' checked' : ''}> <span>${j.numero != null ? `${j.numero}. ` : ''}${esc(nomJoueur(j))}${j.poste ? ` <span class="discret">${esc(tr(j.poste))}</span>` : ''}</span></label></li>`).join('')}</ul>
+        <label class="champ"><span>${tr('Heure de rendez-vous')}</span><input type="time" name="rdv" value="${hhmm(m.rdv)}"></label>
+        <label class="champ"><span>${tr('Infos pour les joueurs (facultatif)')}</span><textarea name="note" rows="2" maxlength="1000" placeholder="${tr('ex. Prévoir les chaussures stabilisées')}">${esc(m.note)}</textarea></label>
+        ${peutEcrire(m.categorie) ? `<label class="coche"><input type="checkbox" name="annoncer"${deja.size ? '' : ' checked'}> <span>${tr('Annoncer la convocation dans la discussion {c}', { c: esc(catNom(m.categorie)) })}</span></label>` : ''}
+        <button class="btn plein">${tr('Enregistrer la convocation')}</button>
       </form>`;
-    return { titre: 'Convocation', html: h };
+    return { titre: tr('Convocation'), html: h };
   }
 
   /* ---------- Formulaire match ---------- */
@@ -1648,7 +1696,7 @@
   /* ---------- Équipes ---------- */
   function vueEquipes(r) {
     const cats = myCats();
-    if (!cats.length) return { titre: 'Équipes', html: '<div class="vide">Vous n\'êtes rattaché à aucune catégorie pour l\'instant. Un dirigeant doit vous ajouter.</div>' };
+    if (!cats.length) return { titre: tr('Équipes'), html: `<div class="vide">${tr("Vous n'êtes rattaché à aucune catégorie pour l'instant. Un dirigeant doit vous ajouter.")}</div>` };
     const cat = r.a && cats.includes(r.a) ? r.a : S.eqCat && cats.includes(S.eqCat) ? S.eqCat : cats[0];
     S.eqCat = cat;
     const coach = isCoach(cat);
@@ -1657,33 +1705,33 @@
     const coachs = membres.filter((a) => a.fonction === 'coach').map((a) => a.user_id);
     let h = `<div class="puces">${cats.map((c) => `<a class="puce${c === cat ? ' on' : ''}${enVeille(c) ? ' veille' : ''}" href="#/equipes/${enc(c)}">${esc(catNom(c))}</a>`).join('')}</div>`;
     if (enVeille(cat)) {
-      h += `<section class="carte info"><p><b>${esc(catNom(cat))} en veille</b> : pas d'équipe engagée pour le moment. La catégorie reste prête : discussion, joueurs et calendrier fonctionnent dès qu'elle redémarre.</p>
+      h += `<section class="carte info"><p>${tr("<b>{c} en veille</b> : pas d'équipe engagée pour le moment. La catégorie reste prête : discussion, joueurs et calendrier fonctionnent dès qu'elle redémarre.", { c: esc(catNom(cat)) })}</p>
         ${isAdmin() ? `<button class="btn sec petit" data-act="veille" data-cat="${esc(cat)}" data-val="">Réactiver ${esc(catNom(cat))}</button>` : ''}</section>`;
     }
-    h += `<section class="carte"><h3>Encadrement</h3>${coachs.length ? `<ul class="liste">${coachs.map((u) => `<li><div class="ligne"><span class="nom">${esc(nomDe(u))}</span>${telLien(u)}</div></li>`).join('')}</ul>` : '<p class="discret">Aucun coach indiqué.</p>'}</section>`;
+    h += `<section class="carte"><h3>${tr('Encadrement')}</h3>${coachs.length ? `<ul class="liste">${coachs.map((u) => `<li><div class="ligne"><span class="nom">${esc(nomDe(u))}</span>${telLien(u)}</div></li>`).join('')}</ul>` : `<p class="discret">${tr('Aucun coach indiqué.')}</p>`}</section>`;
     const enfants = petits(cat);
-    h += `<section class="carte"><h3>${enfants ? 'Enfants' : 'Joueurs'} <span class="compte">${joueurs.length}</span></h3>`;
-    if (enfants) h += '<p class="discret">Foot Baby, de 3 à 5 ans : pas de numéro ni de poste, ce sont les parents qui répondent aux séances.</p>';
-    if (coach) h += `<a class="btn sec petit" href="#/joueur/nouveau/${enc(cat)}">${enfants ? 'Ajouter un enfant' : 'Ajouter un joueur'}</a>`;
+    h += `<section class="carte"><h3>${tr(enfants ? 'Enfants' : 'Joueurs')} <span class="compte">${joueurs.length}</span></h3>`;
+    if (enfants) h += `<p class="discret">${tr('Foot Baby, de 3 à 5 ans : pas de numéro ni de poste, ce sont les parents qui répondent aux séances.')}</p>`;
+    if (coach) h += `<a class="btn sec petit" href="#/joueur/nouveau/${enc(cat)}">${tr(enfants ? 'Ajouter un enfant' : 'Ajouter un joueur')}</a>`;
     h += `<ul class="liste">${joueurs.map((j) => {
       const parents = S.resp.filter((x) => x.joueur_id === j.id).map((x) => nomDe(x.user_id));
-      const inner = `<span class="num">${j.numero == null ? '' : j.numero}</span><span class="nom">${esc(nomJoueur(j))}${j.poste ? ` <span class="discret">${esc(j.poste)}</span>` : ''}${parents.length ? `<small>Parents : ${esc(parents.join(', '))}</small>` : ''}</span>${j.compte ? '<span class="tag">appli</span>' : ''}`;
+      const inner = `<span class="num">${j.numero == null ? '' : j.numero}</span><span class="nom">${esc(nomJoueur(j))}${j.poste ? ` <span class="discret">${esc(tr(j.poste))}</span>` : ''}${parents.length ? `<small>${tr('Parents : {p}', { p: esc(parents.join(', ')) })}</small>` : ''}</span>${j.compte ? `<span class="tag">${tr('appli')}</span>` : ''}`;
       return coach ? `<li><a href="#/joueur/${j.id}">${inner}</a></li>` : `<li><div class="ligne">${inner}</div></li>`;
-    }).join('') || `<li><div class="ligne discret">${enfants ? 'Aucun enfant enregistré.' : 'Aucun joueur enregistré.'}</div></li>`}</ul></section>`;
+    }).join('') || `<li><div class="ligne discret">${tr(enfants ? 'Aucun enfant enregistré.' : 'Aucun joueur enregistré.')}</div></li>`}</ul></section>`;
     if (coach) {
-      const groupes = [['parent', 'Parents'], ['joueur', 'Joueurs avec un compte'], ['coach', 'Coachs']];
-      h += `<section class="carte"><h3>Membres de l'appli en ${esc(catNom(cat))}</h3><p class="discret">Ils voient la discussion et les convocations de la catégorie.</p>`;
+      const groupes = [['parent', tr('Parents')], ['joueur', tr('Joueurs avec un compte')], ['coach', tr('Coachs')]];
+      h += `<section class="carte"><h3>${tr("Membres de l'appli en {c}", { c: esc(catNom(cat)) })}</h3><p class="discret">${tr('Ils voient la discussion et les convocations de la catégorie.')}</p>`;
       for (const [f, label] of groupes) {
         const liste = membres.filter((a) => a.fonction === f).map((a) => ({ a, p: S.profils.get(a.user_id) })).sort((x, y) => byNomP(x.p || {}, y.p || {}));
         if (!liste.length) continue;
-        h += `<p><b>${label}</b></p><ul class="liste">${liste.map(({ a }) => `<li><div class="ligne"><span class="nom">${esc(nomDe(a.user_id))}</span>${telLien(a.user_id)}${f !== 'coach' || isDir() ? `<button class="lien" data-act="retirer-membre" data-user="${a.user_id}" data-cat="${esc(cat)}" data-fonction="${f}">retirer</button>` : ''}</div></li>`).join('')}</ul>`;
+        h += `<p><b>${label}</b></p><ul class="liste">${liste.map(({ a }) => `<li><div class="ligne"><span class="nom">${esc(nomDe(a.user_id))}</span>${telLien(a.user_id)}${f !== 'coach' || isDir() ? `<button class="lien" data-act="retirer-membre" data-user="${a.user_id}" data-cat="${esc(cat)}" data-fonction="${f}">${tr('retirer')}</button>` : ''}</div></li>`).join('')}</ul>`;
       }
       const dispo = comptesValides();
-      h += `<div class="ajout"><select aria-label="Compte à ajouter" class="ajout-compte"><option value="">Ajouter un membre…</option>${dispo.map((p) => opt(p.id, nomComplet(p), '')).join('')}</select>
-        <select aria-label="En tant que" class="ajout-fonction">${opt('parent', 'Parent', '')}${enfants ? '' : opt('joueur', 'Joueur', '')}${isDir() ? opt('coach', 'Coach', '') : ''}</select></div>
-        <div class="boutons"><button class="btn sec" data-act="ajouter-membre" data-cat="${esc(cat)}">Ajouter</button></div></section>`;
+      h += `<div class="ajout"><select aria-label="${tr('Compte à ajouter')}" class="ajout-compte"><option value="">${tr('Ajouter un membre…')}</option>${dispo.map((p) => opt(p.id, nomComplet(p), '')).join('')}</select>
+        <select aria-label="${tr('En tant que')}" class="ajout-fonction">${opt('parent', tr('Parent'), '')}${enfants ? '' : opt('joueur', tr('Joueur'), '')}${isDir() ? opt('coach', tr('Coach'), '') : ''}</select></div>
+        <div class="boutons"><button class="btn sec" data-act="ajouter-membre" data-cat="${esc(cat)}">${tr('Ajouter')}</button></div></section>`;
     }
-    return { titre: 'Équipes', html: h };
+    return { titre: tr('Équipes'), html: h };
   }
 
   function vueJoueur(r) {
@@ -1756,12 +1804,12 @@
   /* ---------- Idées et problèmes (bulle 💡) ---------- */
   function vueIdee() {
     const h = `<form class="carte" data-form="idee">
-      <p>Une idée pour l'appli ou le club, un problème rencontré ? Écrivez-le ici : <b>seuls les administrateurs le liront.</b></p>
-      <div class="champ"><span>C'est…</span><div class="radios"><label><input type="radio" name="type" value="idee" checked> Une idée</label><label><input type="radio" name="type" value="probleme"> Un problème</label></div></div>
-      <label class="champ"><span>Votre message</span><textarea name="texte" rows="6" required maxlength="2000" placeholder="Décrivez votre idée, ou ce qui ne marche pas et sur quel écran."></textarea></label>
-      ${S.ideeDepuis ? `<p class="discret">Envoyé depuis l'écran «&nbsp;${esc(S.ideeDepuis)}&nbsp;».</p>` : ''}
-      <button class="btn plein">Envoyer aux administrateurs</button></form>`;
-    return { titre: 'Une idée, un problème ?', html: h };
+      <p>${tr("Une idée pour l'appli ou le club, un problème rencontré ? Écrivez-le ici : <b>seuls les administrateurs le liront.</b>")}</p>
+      <div class="champ"><span>${tr("C'est…")}</span><div class="radios"><label><input type="radio" name="type" value="idee" checked> ${tr('Une idée')}</label><label><input type="radio" name="type" value="probleme"> ${tr('Un problème')}</label></div></div>
+      <label class="champ"><span>${tr('Votre message')}</span><textarea name="texte" rows="6" required maxlength="2000" placeholder="${tr('Décrivez votre idée, ou ce qui ne marche pas et sur quel écran.')}"></textarea></label>
+      ${S.ideeDepuis ? `<p class="discret">${tr("Envoyé depuis l'écran «&nbsp;{e}&nbsp;».", { e: esc(S.ideeDepuis) })}</p>` : ''}
+      <button class="btn plein">${tr('Envoyer aux administrateurs')}</button></form>`;
+    return { titre: tr('Une idée, un problème ?'), html: h };
   }
 
   async function chargerRetours() {
@@ -1932,7 +1980,7 @@
     const box = document.getElementById('import-apercu');
     if (!box || !p) return;
     const libelles = { jour: 'date', heure: 'heure', lieu: 'lieu', buts_pour: 'score', buts_contre: 'score', arbitre_designe: 'arbitre', adversaire: 'adversaire', competition: 'compétition', domicile: 'terrain', type: 'type', categorie: 'catégorie', equipe: 'équipe' };
-    box.innerHTML = `<p><b>${pluriel(p.nouveaux.length, 'nouveau rendez-vous')}</b>, <b>${pluriel(p.maj.length, 'mise')} à jour</b>, ${p.inchanges} inchangé${p.inchanges > 1 ? 's' : ''}.</p>
+    box.innerHTML = `<p><b>${p.nouveaux.length} nouveau${p.nouveaux.length > 1 ? 'x' : ''} rendez-vous</b>, <b>${p.maj.length} mise${p.maj.length > 1 ? 's' : ''} à jour</b>, ${p.inchanges} inchangé${p.inchanges > 1 ? 's' : ''}.</p>
       ${p.maj.length ? `<ul>${p.maj.slice(0, 30).map((x) => `<li>${esc(x.nom)} : ${esc([...new Set(Object.keys(x.patch).map((k) => libelles[k] || k))].join(', '))}</li>`).join('')}</ul>` : ''}
       ${p.erreurs.length ? `<p class="discret">${esc(p.erreurs.join(' · '))}</p>` : ''}
       ${p.nouveaux.length || p.maj.length ? '<button class="btn plein" data-act="import-go">Importer</button>' : '<p class="discret">Rien à changer : le calendrier est déjà à jour.</p>'}`;
@@ -1942,29 +1990,31 @@
   function vueProfil() {
     const u = S.session.user;
     const tel = S.coord.get(S.me.id) || '';
-    let h = `<section class="carte"><h3>${esc(nomComplet(S.me))}</h3><p>${esc(u.email)}${tel ? `<br>${esc(tel)}` : ''}</p><p class="discret">${esc(rolesTexte(S.me.id) || "Pas encore rattaché à une catégorie.")}</p></section>
-      <form class="carte" data-form="profil"><h3>Mes coordonnées</h3><div class="deux"><label class="champ"><span>Prénom</span><input name="prenom" required maxlength="60" value="${esc(S.me.prenom)}" autocomplete="given-name"></label>
-      <label class="champ"><span>Nom</span><input name="nom" maxlength="60" value="${esc(S.me.nom)}" autocomplete="family-name"></label></div>
-      <label class="champ"><span>Email</span><input type="email" value="${esc(u.email)}" disabled aria-describedby="aide-email"></label>
-      <p class="discret petit-aide" id="aide-email">L'email sert à se connecter. Pour le changer, demandez à un dirigeant.</p>
-      <label class="champ"><span>Téléphone (facultatif)</span><input type="tel" name="telephone" maxlength="25" inputmode="tel" autocomplete="tel" placeholder="06 12 34 56 78" value="${esc(tel)}" aria-describedby="aide-tel"></label>
-      <p class="discret petit-aide" id="aide-tel">Visible des dirigeants et des coachs de vos catégories. Si vous êtes coach, les joueurs et les parents de vos équipes le voient aussi.</p>
-      <button class="btn sec">Enregistrer</button></form>`;
+    let h = `<section class="carte"><h3>${esc(nomComplet(S.me))}</h3><p>${esc(u.email)}${tel ? `<br>${esc(tel)}` : ''}</p><p class="discret">${esc(rolesTexte(S.me.id) || tr('Pas encore rattaché à une catégorie.'))}</p></section>
+      <section class="carte"><h3>${tr('Langue')}</h3><div class="segment langue"><button type="button" class="${anglais() ? '' : 'on'}" data-act="langue" data-langue="fr" lang="fr">Français</button><button type="button" class="${anglais() ? 'on' : ''}" data-act="langue" data-langue="en" lang="en">English</button></div>
+      <p class="discret petit-aide">${tr('Change les textes de l\'appli sur ce téléphone. Les messages des membres et les infos de la FFF restent en français.')}</p></section>
+      <form class="carte" data-form="profil"><h3>${tr('Mes coordonnées')}</h3><div class="deux"><label class="champ"><span>${tr('Prénom')}</span><input name="prenom" required maxlength="60" value="${esc(S.me.prenom)}" autocomplete="given-name"></label>
+      <label class="champ"><span>${tr('Nom')}</span><input name="nom" maxlength="60" value="${esc(S.me.nom)}" autocomplete="family-name"></label></div>
+      <label class="champ"><span>${tr('Email')}</span><input type="email" value="${esc(u.email)}" disabled aria-describedby="aide-email"></label>
+      <p class="discret petit-aide" id="aide-email">${tr("L'email sert à se connecter. Pour le changer, demandez à un dirigeant.")}</p>
+      <label class="champ"><span>${tr('Téléphone (facultatif)')}</span><input type="tel" name="telephone" maxlength="25" inputmode="tel" autocomplete="tel" placeholder="06 12 34 56 78" value="${esc(tel)}" aria-describedby="aide-tel"></label>
+      <p class="discret petit-aide" id="aide-tel">${tr('Visible des dirigeants et des coachs de vos catégories. Si vous êtes coach, les joueurs et les parents de vos équipes le voient aussi.')}</p>
+      <button class="btn sec">${tr('Enregistrer')}</button></form>`;
     const autonome = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
     if (!autonome) {
-      h += `<section class="carte"><h3>Installer l'appli</h3>
-        <p><b>iPhone</b> : dans Safari, touchez Partager puis « Sur l'écran d'accueil ».</p>
-        <p><b>Android</b> : dans Chrome, menu ⋮ puis « Installer l'application ».</p>
-        ${S.installPrompt ? '<button class="btn" data-act="installer">Installer maintenant</button>' : ''}</section>`;
+      h += `<section class="carte"><h3>${tr("Installer l'appli")}</h3>
+        <p>${tr("<b>iPhone</b> : dans Safari, touchez Partager puis « Sur l'écran d'accueil ».")}</p>
+        <p>${tr("<b>Android</b> : dans Chrome, menu ⋮ puis « Installer l'application ».")}</p>
+        ${S.installPrompt ? `<button class="btn" data-act="installer">${tr('Installer maintenant')}</button>` : ''}</section>`;
     }
-    h += `<form class="carte" data-form="mdp"><h3>Changer de mot de passe</h3>
-      <label class="champ"><span>Nouveau mot de passe (8 caractères minimum)</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
-      <button class="btn sec">Changer</button></form>
-      <section class="carte"><h3>Mes données</h3>
-      <p class="discret">Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Votre téléphone, si vous le donnez, est visible des dirigeants et des coachs de vos catégories (et des membres de vos équipes si vous êtes coach). Les discussions d'une catégorie ne sont lues que par ses membres, et par les quelques personnes qui ont le droit communication (en lecture seule). Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.</p>
-      <div class="boutons"><button class="btn sec" data-act="deconnexion">Se déconnecter</button><button class="btn danger" data-act="suppr-compte">Supprimer mon compte</button></div></section>
-      <p class="version">Appli SCSP v${VERSION} · Ensemble, tout devient possible</p>`;
-    return { titre: 'Mon profil', html: h };
+    h += `<form class="carte" data-form="mdp"><h3>${tr('Changer de mot de passe')}</h3>
+      <label class="champ"><span>${tr('Nouveau mot de passe (8 caractères minimum)')}</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
+      <button class="btn sec">${tr('Changer')}</button></form>
+      <section class="carte"><h3>${tr('Mes données')}</h3>
+      <p class="discret">${tr("Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Votre téléphone, si vous le donnez, est visible des dirigeants et des coachs de vos catégories (et des membres de vos équipes si vous êtes coach). Les discussions d'une catégorie ne sont lues que par ses membres, et par les quelques personnes qui ont le droit communication (en lecture seule). Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.")}</p>
+      <div class="boutons"><button class="btn sec" data-act="deconnexion">${tr('Se déconnecter')}</button><button class="btn danger" data-act="suppr-compte">${tr('Supprimer mon compte')}</button></div></section>
+      <p class="version">${tr('Appli SCSP')} v${VERSION} · Ensemble, tout devient possible</p>`;
+    return { titre: tr('Mon profil'), html: h };
   }
 
   /* ================= Actions ================= */
@@ -1977,6 +2027,14 @@
 
   const ACT = {
     theme: () => { const t = themeActuel() === 'clair' ? 'sombre' : 'clair'; stock.set(CLE_THEME, t); appliquerTheme(t); },
+    // Français ou anglais : l'écran est redessiné tout de suite, sans recharger la page.
+    langue: (el) => {
+      LANGUE = el.dataset.langue === 'en' ? 'en' : 'fr';
+      stock.set(CLE_LANGUE, LANGUE);
+      majFormats();
+      if (valide() && document.getElementById('vue')) { coquille(); rendu(); } else if (S.me && !valide()) afficherAttente(); else if (sb) afficherAuth(); else root.innerHTML = ecranConfig();
+      toast(anglais() ? 'App now in English' : 'Appli en français');
+    },
     retour: (el) => { if (S.nav > 0 && history.length > 1) history.back(); else location.hash = el.dataset.href || '#/accueil'; },
     recharger: () => location.reload(),
     'pm-aller': (el) => {
@@ -2019,13 +2077,14 @@
       const e = parId(S.entr, el.dataset.id);
       if (!e) return;
       const annule = !e.annule;
-      const quand = `${jourAbsolu(e.jour).toLowerCase()} à ${hm(e.heure)}`;
+      const quand = `${jourAbsoluFr(e.jour).toLowerCase()} à ${hmFr(e.heure)}`;
       const poste = peutEcrire(e.categorie);
-      const avis = poste ? ` Un message sera posté dans la discussion ${catNom(e.categorie)}.` : '';
-      if (!window.confirm(annule ? `Annuler l'entraînement ${catNom(e.categorie)} du ${quand} ?${avis}` : `Rétablir cette séance ?${avis}`)) return;
+      const avis = poste ? tr(' Un message sera posté dans la discussion {c}.', { c: catNom(e.categorie) }) : '';
+      const quandEcran = tr('{j} à {h}', { j: anglais() ? jourAbsolu(e.jour) : jourAbsolu(e.jour).toLowerCase(), h: hm(e.heure) });
+      if (!demander(annule ? tr("Annuler l'entraînement {c} du {q} ?", { c: catNom(e.categorie), q: quandEcran }) + avis : tr('Rétablir cette séance ?') + avis)) return;
       run(el, async () => {
         await q(sb.from('entrainements').update({ annule, maj_le: new Date().toISOString() }).eq('id', e.id).select('id').single());
-        const texte = annule ? `❌ Entraînement ${catNom(e.categorie)} du ${quand} annulé.` : `✅ L'entraînement ${catNom(e.categorie)} du ${quand} a bien lieu.`;
+        const texte = annule ? `❌ Entraînement ${catNomFr(e.categorie)} du ${quand} annulé.` : `✅ L'entraînement ${catNomFr(e.categorie)} du ${quand} a bien lieu.`;
         if (poste) {
           const msg = await q(sb.from('messages').insert({ fil: e.categorie, texte }).select('id,fil,user_id,texte,cree_le').single());
           ajouterMessage(msg, false);
@@ -2039,7 +2098,7 @@
       const e = parId(S.entr, el.dataset.id);
       if (!e) return;
       const suite = el.dataset.portee === 'suite' && e.serie;
-      if (!window.confirm(suite ? 'Supprimer cette séance et toutes les suivantes de la série ?' : 'Supprimer cette séance ?')) return;
+      if (!demander(suite ? 'Supprimer cette séance et toutes les suivantes de la série ?' : 'Supprimer cette séance ?')) return;
       run(el, async () => {
         if (suite) await q(sb.from('entrainements').delete().eq('serie', e.serie).gte('jour', e.jour));
         else await q(sb.from('entrainements').delete().eq('id', e.id));
@@ -2058,7 +2117,7 @@
       rendu();
     }),
     'retour-suppr': (el) => run(el, async () => {
-      if (!confirm('Supprimer ce message ?')) return;
+      if (!demander('Supprimer ce message ?')) return;
       await q(sb.from('retours').delete().eq('id', el.dataset.id));
       S.retours = (S.retours || []).filter((y) => String(y.id) !== el.dataset.id);
       toast('Supprimé');
@@ -2088,7 +2147,7 @@
       });
     },
     desinscrire: (el) => {
-      if (!window.confirm('Retirer cette inscription ?')) return;
+      if (!demander('Retirer cette inscription ?')) return;
       run(el, async () => {
         await q(sb.from('benevolat').delete().eq('id', el.dataset.id));
         S.benev = S.benev.filter((b) => b.id !== el.dataset.id);
@@ -2105,7 +2164,7 @@
     'copier-conv': (el) => { const m = parId(S.matchs, el.dataset.id); if (m) copier(texteConvocation(m)); },
     cocher: (el) => el.closest('form').querySelectorAll('input[name=j]').forEach((i) => { i.checked = !!el.dataset.val; }),
     'suppr-match': (el) => {
-      if (!window.confirm('Supprimer ce rendez-vous ? Les convocations et les inscriptions de bénévoles seront aussi supprimées.')) return;
+      if (!demander('Supprimer ce rendez-vous ? Les convocations et les inscriptions de bénévoles seront aussi supprimées.')) return;
       run(el, async () => {
         await q(sb.from('matchs').delete().eq('id', el.dataset.id));
         await reload('matchs', 'conv', 'benev');
@@ -2118,7 +2177,7 @@
     'suppr-msg': (el) => {
       const id = Number(el.dataset.id);
       const m = messageParId(id);
-      if (!window.confirm(m && m.photo ? 'Supprimer ce message et sa photo ?' : 'Supprimer ce message ?')) return;
+      if (!demander(m && m.photo ? 'Supprimer ce message et sa photo ?' : 'Supprimer ce message ?')) return;
       run(el, async () => {
         // La photo d'abord : une fois le message supprimé, le stockage ne la rattache plus à la discussion.
         if (m && m.photo) { try { await q(sb.storage.from('photos').remove([m.photo])); } catch (e) { /* le message part quand même */ } }
@@ -2157,7 +2216,7 @@
       location.hash = `#/compte/${el.dataset.id}`;
     }),
     refuser: (el) => {
-      if (!window.confirm('Refuser ce compte ? La personne ne verra rien du club.')) return;
+      if (!demander('Refuser ce compte ? La personne ne verra rien du club.')) return;
       run(el, async () => {
         await q(sb.rpc('gerer_compte', { cible: el.dataset.id, nouveau_statut: 'refuse', nouveau_role: null }));
         await chargerComptes(true);
@@ -2175,7 +2234,7 @@
       run(el, async () => { await lier(sel.value, el.dataset.user); toast('Enfant lié'); rendu(); });
     },
     delier: (el) => {
-      if (!window.confirm('Retirer ce lien parent-enfant ?')) return;
+      if (!demander('Retirer ce lien parent-enfant ?')) return;
       run(el, async () => {
         await q(sb.from('responsables').delete().eq('joueur_id', el.dataset.joueur).eq('user_id', el.dataset.user));
         await reload('resp');
@@ -2199,7 +2258,7 @@
       });
     },
     'retirer-membre': (el) => {
-      if (!window.confirm(`Retirer ${nomDe(el.dataset.user)} de ${catNom(el.dataset.cat)} ?`)) return;
+      if (!demander(tr('Retirer {p} de {c} ?', { p: nomDe(el.dataset.user), c: catNom(el.dataset.cat) }))) return;
       run(el, async () => {
         await q(sb.from('adhesions').delete().eq('user_id', el.dataset.user).eq('categorie', el.dataset.cat).eq('fonction', el.dataset.fonction));
         await reload('adh');
@@ -2207,7 +2266,7 @@
       });
     },
     'suppr-joueur': (el) => {
-      if (!window.confirm('Retirer ce joueur de l\'effectif ? Ses convocations seront aussi supprimées.')) return;
+      if (!demander('Retirer ce joueur de l\'effectif ? Ses convocations seront aussi supprimées.')) return;
       run(el, async () => {
         const j = parId(S.joueurs, el.dataset.id);
         await q(sb.from('joueurs').delete().eq('id', el.dataset.id));
@@ -2236,7 +2295,7 @@
     },
     'fermer-install': () => { stock.set('scsp.install.ferme', '1'); rendu(); },
     'suppr-compte': (el) => {
-      if (!window.confirm('Supprimer définitivement votre compte ? Vos messages et inscriptions seront effacés. Cette action est irréversible.')) return;
+      if (!demander('Supprimer définitivement votre compte ? Vos messages et inscriptions seront effacés. Cette action est irréversible.')) return;
       run(el, async () => {
         await q(sb.rpc('supprimer_mon_compte'));
         await sb.auth.signOut();
@@ -2271,7 +2330,7 @@
         options: { data: { prenom: e.prenom.value.trim(), nom: e.nom.value.trim(), demande: e.demande.value.trim() }, emailRedirectTo: location.origin + location.pathname },
       }));
       if (!data.session) {
-        root.innerHTML = cadreAuth('<h2>Vérifiez vos emails</h2><p>Ouvrez le lien reçu pour confirmer votre adresse, puis revenez vous connecter.</p><p class="bas"><button class="lien" data-act="auth-mode" data-mode="login">Retour à la connexion</button></p>');
+        root.innerHTML = cadreAuth(`<h2>${tr('Vérifiez vos emails')}</h2><p>${tr('Ouvrez le lien reçu pour confirmer votre adresse, puis revenez vous connecter.')}</p><p class="bas"><button class="lien" data-act="auth-mode" data-mode="login">${tr('Retour à la connexion')}</button></p>`);
       }
     }),
     reset: (f) => busy(f, async () => {
@@ -2305,7 +2364,7 @@
           ta.focus();
           return;
         }
-        if (photos.length > 1) toast(`Envoi de ${photos.length} photos…`);
+        if (photos.length > 1) toast(tr('Envoi de {n} photos…', { n: photos.length }));
         // Une photo par message ; le texte accompagne la première.
         for (const [i, p] of photos.entries()) {
           const chemin = `${S.me.id}/${uuid()}_${p.w}x${p.h}.jpg`;
@@ -2394,7 +2453,7 @@
           ajouterMessage(msg, false);
         }
         await reload('entr');
-        toast(jours.length > 1 ? `${jours.length} séances programmées` : 'Séance programmée');
+        toast(jours.length > 1 ? tr('{n} séances programmées', { n: jours.length }) : 'Séance programmée');
         const premiere = crees.slice().sort((a, b) => a.jour.localeCompare(b.jour))[0];
         location.hash = premiere ? `#/seance/${premiere.id}` : '#/calendrier';
       });
@@ -2501,7 +2560,7 @@
       const fil = filOuvert();
       if (!fichiers.length || !fil) return;
       const place = MAX_PHOTOS - S.envoi.liste.length;
-      if (fichiers.length > place) toast(`${MAX_PHOTOS} photos au plus par envoi.`, 'err');
+      if (fichiers.length > place) toast(tr('{n} photos au plus par envoi.', { n: MAX_PHOTOS }), 'err');
       for (const f of fichiers.slice(0, Math.max(0, place))) {
         try {
           const p = await reduirePhoto(f);
