@@ -41,6 +41,10 @@ create table if not exists public.profils (
 -- Droit « communication » : accès à la discussion Communication (posts Facebook/Instagram, affiches).
 -- Indépendant du rôle : un parent, un joueur ou un coach peut l'avoir. Les dirigeants y ont accès d'office.
 alter table public.profils add column if not exists communication boolean not null default false;
+-- Mode membre (Vince, 24/12) : un dirigeant ou un administrateur peut mettre ses droits en pause
+-- pour utiliser l'appli comme un simple membre (joueur, parent, coach), puis les reprendre lui-même.
+-- Le rôle ne change pas : il est seulement ignoré pendant la pause (fonction pause_mes_droits).
+alter table public.profils add column if not exists pause_droits boolean not null default false;
 
 -- Adhésions : à quelles catégories un compte a accès, et à quel titre.
 create table if not exists public.adhesions (
@@ -211,13 +215,15 @@ $$;
 create or replace function public.est_dirigeant () returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.profils
-                 where id = auth.uid () and statut = 'valide' and role in ('dirigeant', 'admin'));
+                 where id = auth.uid () and statut = 'valide' and role in ('dirigeant', 'admin')
+                   and not pause_droits);
 $$;
 
 create or replace function public.est_admin () returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.profils
-                 where id = auth.uid () and statut = 'valide' and role = 'admin');
+                 where id = auth.uid () and statut = 'valide' and role = 'admin'
+                   and not pause_droits);
 $$;
 
 -- Droit communication : donné par un dirigeant (fonction gerer_communication).
@@ -452,7 +458,9 @@ begin
   end if;
   update public.profils
      set statut = coalesce(nouveau_statut, statut),
-         role = coalesce(nouveau_role, role)
+         role = coalesce(nouveau_role, role),
+         -- un changement de rôle repart sans pause
+         pause_droits = case when nouveau_role is not null and nouveau_role <> role then false else pause_droits end
    where id = cible;
 end $$;
 
@@ -475,6 +483,22 @@ end $$;
 
 revoke all on function public.gerer_communication (uuid, boolean) from public, anon;
 grant execute on function public.gerer_communication (uuid, boolean) to authenticated;
+
+-- Mode membre : mettre ses propres droits de dirigeant ou d'administrateur en pause, ou les reprendre.
+-- Seul le compte lui-même le fait, à tout moment, même pendant la pause.
+create or replace function public.pause_mes_droits (actif boolean)
+returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.profils set pause_droits = coalesce(actif, false)
+   where id = auth.uid () and statut = 'valide' and role in ('dirigeant', 'admin');
+  if not found then
+    raise exception 'Réservé aux dirigeants et aux administrateurs';
+  end if;
+end $$;
+
+revoke all on function public.pause_mes_droits (boolean) from public, anon;
+grant execute on function public.pause_mes_droits (boolean) to authenticated;
 
 -- Liste des comptes pour les dirigeants (avec l'email et la demande d'inscription).
 create or replace function public.liste_comptes ()
@@ -502,7 +526,8 @@ begin
   if auth.uid () is null then
     raise exception 'Non connecté';
   end if;
-  if public.est_admin ()
+  -- (le rôle lui-même, pas est_admin () : un administrateur en mode membre reste administrateur)
+  if exists (select 1 from public.profils where id = auth.uid () and role = 'admin' and statut = 'valide')
      and (select count(*) from public.profils where role = 'admin' and statut = 'valide') = 1 then
     raise exception 'Vous êtes le seul administrateur : nommez-en un autre avant de supprimer votre compte';
   end if;
@@ -547,7 +572,7 @@ revoke insert, update, delete on public.profils from anon, authenticated;
 grant update (prenom, nom) on public.profils to authenticated;
 -- La demande d'inscription n'est lisible que par les dirigeants (fonction liste_comptes).
 revoke select on public.profils from anon, authenticated;
-grant select (id, prenom, nom, role, statut, cree_le, communication) on public.profils to authenticated;
+grant select (id, prenom, nom, role, statut, cree_le, communication, pause_droits) on public.profils to authenticated;
 
 -- Adhésions : gérées par les dirigeants.
 drop policy if exists adhesions_lire on public.adhesions;

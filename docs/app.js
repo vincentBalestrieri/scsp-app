@@ -247,8 +247,12 @@
 
   /* ---------- Règles (les mêmes que dans la base) ---------- */
   const valide = () => !!S.me && S.me.statut === 'valide';
-  const isDir = () => valide() && (S.me.role === 'dirigeant' || S.me.role === 'admin');
-  const isAdmin = () => valide() && S.me.role === 'admin';
+  // Mode membre (Vince, 24/12) : un dirigeant ou un administrateur peut mettre ses droits en pause
+  // (pause_droits) pour utiliser l'appli comme un simple membre, puis les reprendre depuis son profil.
+  const roleDir = () => valide() && (S.me.role === 'dirigeant' || S.me.role === 'admin');
+  const enPause = () => roleDir() && !!S.me.pause_droits;
+  const isDir = () => roleDir() && !S.me.pause_droits;
+  const isAdmin = () => isDir() && S.me.role === 'admin';
   const adhDe = (uid) => S.adh.filter((a) => a.user_id === uid);
   const ordreCats = (ids) => S.cats.filter((c) => ids.has(c.id)).map((c) => c.id);
   const myCats = () => (isDir() ? S.cats.map((c) => c.id) : ordreCats(new Set(adhDe(S.me.id).map((a) => a.categorie))));
@@ -291,8 +295,8 @@
   function rolesTexte(uid) {
     const p = S.profils.get(uid);
     const morceaux = [];
-    if (p && p.role === 'admin') morceaux.push(tr('Administrateur'));
-    else if (p && p.role === 'dirigeant') morceaux.push(tr('Dirigeant'));
+    if (p && p.role === 'admin') morceaux.push(tr(p.pause_droits ? 'Administrateur (en pause)' : 'Administrateur'));
+    else if (p && p.role === 'dirigeant') morceaux.push(tr(p.pause_droits ? 'Dirigeant (en pause)' : 'Dirigeant'));
     if (p && p.communication) morceaux.push(tr('Communication'));
     const a = adhDe(uid);
     for (const [f, label] of [['coach', tr('Coach')], ['joueur', tr('Joueur')], ['parent', tr('Parent')]]) {
@@ -407,7 +411,7 @@
   const LOAD = {
     cats: async () => { S.cats = await q(sb.from('categories').select('id,nom,ordre,en_veille').order('ordre')); },
     profils: async () => {
-      const rows = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication'));
+      const rows = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication,pause_droits'));
       S.profils = new Map(rows.map((p) => [p.id, p]));
       if (S.me && S.profils.get(S.me.id)) S.me = S.profils.get(S.me.id);
     },
@@ -643,7 +647,7 @@
     S.started = true;
     root.innerHTML = `<div class="splash"><img src="icons/logo.png" alt=""><p>${tr('Connexion…')}</p></div>`;
     try {
-      const me = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication').eq('id', S.session.user.id).maybeSingle());
+      const me = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication,pause_droits').eq('id', S.session.user.id).maybeSingle());
       if (!me) throw new Error("Votre profil n'a pas été trouvé. Déconnectez-vous puis réessayez.");
       S.me = me;
       if (me.statut !== 'valide') { afficherAttente(); return; }
@@ -740,7 +744,7 @@
 
   async function verifierStatut(manuel) {
     try {
-      const me = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication').eq('id', S.session.user.id).maybeSingle());
+      const me = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication,pause_droits').eq('id', S.session.user.id).maybeSingle());
       if (me && me.statut === 'valide') {
         clearInterval(S.pollTimer);
         S.started = false;
@@ -891,6 +895,7 @@
       : `<section class="bonjour avec-photo"><div class="bonjour-photo" role="img" aria-label="${tr('Le stade de la Moutte')}"></div>
       <div class="bonjour-texte"><h2>${tr('Bonjour {p} !', { p: esc(S.me.prenom) })}</h2><p>${roles}</p></div></section>`;
     h += banniereInstall();
+    if (enPause()) h += cartePause(true);
     if (!isDir() && !estComm() && !cats.size) {
       h += `<section class="carte info"><p>${tr('Un dirigeant doit encore vous rattacher à une catégorie (joueur, parent ou coach). En attendant, vous avez la discussion Générale et le calendrier du club.')}</p></section>`;
     }
@@ -1991,10 +1996,28 @@
   }
 
   /* ---------- Profil ---------- */
+  // Carte « Mode membre » (profil) ou rappel court (accueil) pour les dirigeants et administrateurs.
+  function cartePause(rappel) {
+    const admin = S.me.role === 'admin';
+    if (enPause()) {
+      const texte = rappel
+        ? tr(admin ? "Mode membre : vos droits d'administrateur sont en pause." : 'Mode membre : vos droits de dirigeant sont en pause.')
+        : tr(admin ? "Vos droits d'administrateur sont en pause : vous voyez l'appli comme un membre, sans le Bureau ni la gestion du club. Vous seul pouvez les reprendre, ici, quand vous voulez."
+          : "Vos droits de dirigeant sont en pause : vous voyez l'appli comme un membre, sans le Bureau ni la gestion du club. Vous seul pouvez les reprendre, ici, quand vous voulez.");
+      return `<section class="carte info pause-droits">${rappel ? '' : `<h3>${tr('Mode membre activé')}</h3>`}<p>${texte}</p>
+        <button type="button" class="btn${rappel ? ' sec' : ''}" data-act="pause-droits" data-actif="0">${tr('Reprendre mes droits')}</button></section>`;
+    }
+    return `<section class="carte pause-droits"><h3>${tr('Mode membre')}</h3>
+      <p class="discret">${tr(admin ? "Mettez vos droits d'administrateur en pause pour utiliser l'appli comme un simple membre (joueur, parent ou coach). Vous les reprenez ici quand vous voulez."
+        : "Mettez vos droits de dirigeant en pause pour utiliser l'appli comme un simple membre (joueur, parent ou coach). Vous les reprenez ici quand vous voulez.")}</p>
+      <button type="button" class="btn sec" data-act="pause-droits" data-actif="1">${tr('Passer en mode membre')}</button></section>`;
+  }
+
   function vueProfil() {
     const u = S.session.user;
     const tel = S.coord.get(S.me.id) || '';
     let h = `<section class="carte"><h3>${esc(nomComplet(S.me))}</h3><p>${esc(u.email)}${tel ? `<br>${esc(tel)}` : ''}</p><p class="discret">${esc(rolesTexte(S.me.id) || tr('Pas encore rattaché à une catégorie.'))}</p></section>
+      ${roleDir() ? cartePause(false) : ''}
       <section class="carte"><h3>${tr('Langue')}</h3><div class="segment langue"><button type="button" class="${anglais() ? '' : 'on'}" data-act="langue" data-langue="fr" lang="fr">Français</button><button type="button" class="${anglais() ? 'on' : ''}" data-act="langue" data-langue="en" lang="en">English</button></div>
       <p class="discret petit-aide">${tr('Change les textes de l\'appli sur ce téléphone. Les messages des membres et les infos de la FFF restent en français.')}</p></section>
       <form class="carte" data-form="profil"><h3>${tr('Mes coordonnées')}</h3><div class="deux"><label class="champ"><span>${tr('Prénom')}</span><input name="prenom" required maxlength="60" value="${esc(S.me.prenom)}" autocomplete="given-name"></label>
@@ -2298,6 +2321,19 @@
       rendu();
     },
     'fermer-install': () => { stock.set('scsp.install.ferme', '1'); rendu(); },
+    // Mode membre : les droits changent dans la base, donc on recharge tout (ce qu'on voit n'est plus le même).
+    'pause-droits': (el) => {
+      const actif = el.dataset.actif === '1';
+      if (actif && !demander('Passer en mode membre ? Vous ne verrez plus le Bureau ni les outils de gestion. Vous pourrez reprendre vos droits depuis votre profil.')) return;
+      run(el, async () => {
+        await q(sb.rpc('pause_mes_droits', { actif }));
+        if (S.channel) { sb.removeChannel(S.channel); S.channel = null; }
+        S.comptes = null;
+        S.started = false;
+        await lancer();
+        toast(actif ? 'Mode membre activé' : 'Droits repris');
+      });
+    },
     'suppr-compte': (el) => {
       if (!demander('Supprimer définitivement votre compte ? Vos messages et inscriptions seront effacés. Cette action est irréversible.')) return;
       run(el, async () => {
