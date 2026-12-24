@@ -526,8 +526,6 @@ window.SCSP_EN = {
   "équipe": "team",
   "Administrateur (en pause)": "Administrator (paused)",
   "Dirigeant (en pause)": "Committee member (paused)",
-  "Mode membre : vos droits d'administrateur sont en pause.": "Member mode: your administrator rights are paused.",
-  "Mode membre : vos droits de dirigeant sont en pause.": "Member mode: your committee rights are paused.",
   "Vos droits d'administrateur sont en pause : vous voyez l'appli comme un membre, sans le Bureau ni la gestion du club. Vous seul pouvez les reprendre, ici, quand vous voulez.": "Your administrator rights are paused: you see the app as a member, without the Committee tab or club management. Only you can take them back, here, whenever you like.",
   "Vos droits de dirigeant sont en pause : vous voyez l'appli comme un membre, sans le Bureau ni la gestion du club. Vous seul pouvez les reprendre, ici, quand vous voulez.": "Your committee rights are paused: you see the app as a member, without the Committee tab or club management. Only you can take them back, here, whenever you like.",
   "Mettez vos droits d'administrateur en pause pour utiliser l'appli comme un simple membre (joueur, parent ou coach). Vous les reprenez ici quand vous voulez.": "Pause your administrator rights to use the app as a regular member (player, parent or coach). Take them back here whenever you like.",

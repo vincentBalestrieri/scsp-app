@@ -895,7 +895,6 @@
       : `<section class="bonjour avec-photo"><div class="bonjour-photo" role="img" aria-label="${tr('Le stade de la Moutte')}"></div>
       <div class="bonjour-texte"><h2>${tr('Bonjour {p} !', { p: esc(S.me.prenom) })}</h2><p>${roles}</p></div></section>`;
     h += banniereInstall();
-    if (enPause()) h += cartePause(true);
     if (!isDir() && !estComm() && !cats.size) {
       h += `<section class="carte info"><p>${tr('Un dirigeant doit encore vous rattacher à une catégorie (joueur, parent ou coach). En attendant, vous avez la discussion Générale et le calendrier du club.')}</p></section>`;
     }
@@ -1996,16 +1995,14 @@
   }
 
   /* ---------- Profil ---------- */
-  // Carte « Mode membre » (profil) ou rappel court (accueil) pour les dirigeants et administrateurs.
-  function cartePause(rappel) {
+  // Carte « Mode membre » du profil, pour les dirigeants et administrateurs (pas de rappel sur l'accueil : Vince, 24/12).
+  function cartePause() {
     const admin = S.me.role === 'admin';
     if (enPause()) {
-      const texte = rappel
-        ? tr(admin ? "Mode membre : vos droits d'administrateur sont en pause." : 'Mode membre : vos droits de dirigeant sont en pause.')
-        : tr(admin ? "Vos droits d'administrateur sont en pause : vous voyez l'appli comme un membre, sans le Bureau ni la gestion du club. Vous seul pouvez les reprendre, ici, quand vous voulez."
-          : "Vos droits de dirigeant sont en pause : vous voyez l'appli comme un membre, sans le Bureau ni la gestion du club. Vous seul pouvez les reprendre, ici, quand vous voulez.");
-      return `<section class="carte info pause-droits">${rappel ? '' : `<h3>${tr('Mode membre activé')}</h3>`}<p>${texte}</p>
-        <button type="button" class="btn${rappel ? ' sec' : ''}" data-act="pause-droits" data-actif="0">${tr('Reprendre mes droits')}</button></section>`;
+      const texte = tr(admin ? "Vos droits d'administrateur sont en pause : vous voyez l'appli comme un membre, sans le Bureau ni la gestion du club. Vous seul pouvez les reprendre, ici, quand vous voulez."
+        : "Vos droits de dirigeant sont en pause : vous voyez l'appli comme un membre, sans le Bureau ni la gestion du club. Vous seul pouvez les reprendre, ici, quand vous voulez.");
+      return `<section class="carte info pause-droits"><h3>${tr('Mode membre activé')}</h3><p>${texte}</p>
+        <button type="button" class="btn" data-act="pause-droits" data-actif="0">${tr('Reprendre mes droits')}</button></section>`;
     }
     return `<section class="carte pause-droits"><h3>${tr('Mode membre')}</h3>
       <p class="discret">${tr(admin ? "Mettez vos droits d'administrateur en pause pour utiliser l'appli comme un simple membre (joueur, parent ou coach). Vous les reprenez ici quand vous voulez."
@@ -2017,7 +2014,7 @@
     const u = S.session.user;
     const tel = S.coord.get(S.me.id) || '';
     let h = `<section class="carte"><h3>${esc(nomComplet(S.me))}</h3><p>${esc(u.email)}${tel ? `<br>${esc(tel)}` : ''}</p><p class="discret">${esc(rolesTexte(S.me.id) || tr('Pas encore rattaché à une catégorie.'))}</p></section>
-      ${roleDir() ? cartePause(false) : ''}
+      ${roleDir() ? cartePause() : ''}
       <section class="carte"><h3>${tr('Langue')}</h3><div class="segment langue"><button type="button" class="${anglais() ? '' : 'on'}" data-act="langue" data-langue="fr" lang="fr">Français</button><button type="button" class="${anglais() ? 'on' : ''}" data-act="langue" data-langue="en" lang="en">English</button></div>
       <p class="discret petit-aide">${tr('Change les textes de l\'appli sur ce téléphone. Les messages des membres et les infos de la FFF restent en français.')}</p></section>
       <form class="carte" data-form="profil"><h3>${tr('Mes coordonnées')}</h3><div class="deux"><label class="champ"><span>${tr('Prénom')}</span><input name="prenom" required maxlength="60" value="${esc(S.me.prenom)}" autocomplete="given-name"></label>
