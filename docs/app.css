@@ -448,6 +448,21 @@ form.carte > h3 ~ h3 { margin-top: 1.1rem; }
 .retours-lien small { color: var(--discret); font-size: .82rem; }
 .pastille-n { min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; background: var(--rouge); color: #fff; font-size: .8rem; display: inline-flex; align-items: center; justify-content: center; }
 .retour-carte.probleme { border-left: 5px solid var(--rouge); }
+
+/* Annonces à l'ouverture (info importante ou nouveautés de l'appli) */
+#annonce-pop { position: fixed; inset: 0; z-index: 70; background: rgba(0, 0, 0, .7); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.annonce-boite { background: var(--carte); color: var(--texte); border-radius: 18px; border-top: 5px solid var(--rouge); width: min(460px, 100%); max-height: 86vh; overflow: auto; padding: 1.1rem 1.2rem 1rem; box-shadow: 0 20px 60px rgba(0, 0, 0, .55); }
+.annonce + .annonce { border-top: 1px solid var(--ligne); margin-top: 1rem; padding-top: 1rem; }
+.annonce-tete { display: flex; justify-content: space-between; align-items: center; gap: .5rem; font-size: .8rem; }
+.annonce h3 { font-family: var(--titre); font-weight: 400; font-size: 1.7rem; letter-spacing: .03em; line-height: 1.05; margin: .45rem 0 .2rem; }
+.annonce-texte p { margin: .4rem 0; }
+.annonce-texte ul { margin: .4rem 0; padding-left: 1.2rem; }
+.annonce-texte li { margin: .2rem 0; }
+.annonce-boite .btn.plein { margin-top: 1rem; }
+.badge.nouv { background: var(--vert-fond); color: #fff; }
+.retours-lien .ri.ri-annonce { color: var(--accent); }
+.annonce-carte.finie { opacity: .6; }
+.annonce-etat { margin: .6rem 0 .4rem; font-size: .85rem; }
 .retour-carte.idee { border-left: 5px solid #e3b23c; }
 .retour-tete { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .85rem; }
 .retour-texte { white-space: pre-wrap; margin: .55rem 0 0; }

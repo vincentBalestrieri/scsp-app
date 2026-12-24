@@ -3,7 +3,7 @@
    Données et droits : Supabase (voir supabase/schema.sql). Aucun framework. */
 'use strict';
 (function () {
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const CFG = window.SCSP_CONFIG || {};
   const STADE = 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE';
   const root = document.getElementById('app');
@@ -143,6 +143,7 @@
     photo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
     galerie: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9.5" r="1.8"/><path d="M3 17l5-5 4 4 3-3 6 6"/></svg>',
     fermer: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    annonce: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4a1 1 0 0 0 1 1h2l6 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/></svg>',
     prec: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
     suiv: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
     dl: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>',
@@ -228,7 +229,7 @@
   /* ================= État ================= */
   const S = {
     session: null, me: null, started: false,
-    cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [], entr: [], pres: [], classements: [], coord: new Map(),
+    cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [], entr: [], pres: [], classements: [], coord: new Map(), annonces: [],
     msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(),
     photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     comptes: null, bureauFiltre: '', importPlan: null, retours: null, retoursVue: 'a-traiter', ideeDepuis: '',
@@ -425,6 +426,10 @@
     // Classements FFF : si la table manque encore dans la base, l'appli marche sans eux.
     classements: async () => {
       try { S.classements = await q(sb.from('classements').select('equipe,categorie,competition,lignes,maj_le')); } catch (e) { S.classements = []; }
+    },
+    // Annonces à l'ouverture : celles en cours (les administrateurs les voient toutes). Sans la table, l'appli marche sans.
+    annonces: async () => {
+      try { S.annonces = await q(sb.from('annonces').select('id,type,titre,texte,jusqu_au,active,cree_le').order('cree_le', { ascending: false })); } catch (e) { S.annonces = []; }
     },
     conv: async () => { S.conv = await q(sb.from('convocations').select('match_id,joueur_id,reponse,repondu_par,repondu_le')); },
     joueurs: async () => { S.joueurs = await q(sb.from('joueurs').select('id,categorie,prenom,nom,numero,poste,compte')); },
@@ -655,6 +660,7 @@
       ecouter();
       coquille();
       rendu();
+      montrerAnnonces();
     } catch (e) {
       console.error(e);
       S.started = false;
@@ -667,11 +673,13 @@
 
   function arreter() {
     S.authMode = 'login';
+    const pop = document.getElementById('annonce-pop');
+    if (pop) pop.remove();
     if (S.channel) { sb.removeChannel(S.channel); S.channel = null; }
     clearInterval(S.pollTimer);
     Object.assign(S, {
       session: null, me: null, started: false, cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [],
-      joueurs: [], resp: [], entr: [], pres: [], msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(), comptes: null, importPlan: null, retours: null,
+      joueurs: [], resp: [], entr: [], pres: [], msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(), comptes: null, importPlan: null, retours: null, annonces: [],
       cal: { mode: 'avenir', filtre: null, type: 'tout' }, photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     });
     fermerPhoto();
@@ -789,6 +797,8 @@
     import: { onglet: 'bureau', retour: '#/bureau', vue: vueImport, form: true },
     profil: { onglet: '', retour: '#/accueil', vue: vueProfil, form: true },
     idee: { onglet: '', retour: '#/accueil', vue: vueIdee, form: true },
+    annonces: { onglet: '', retour: '#/profil', vue: vueAnnonces },
+    annonce: { onglet: 'bureau', retour: '#/annonces', vue: vueFormAnnonce, form: true },
     retours: { onglet: 'bureau', retour: '#/bureau', vue: vueRetours },
   };
 
@@ -1786,6 +1796,10 @@
       const n = (S.retours || []).filter((x) => !x.traite).length;
       h += `<a class="carte retours-lien" href="#/retours"><span class="ri">${IC.idee}</span><span class="nom"><b>${tr('Idées et problèmes')}</b><small>${S.retours ? (n ? tr('{n} à traiter', { n: pluriel(n, 'message') }) : tr('Rien de nouveau')) : tr('Chargement…')} · ${tr('visibles des administrateurs seulement')}</small></span>${n ? `<b class="pastille-n">${n}</b>` : ''}</a>`;
     }
+    if (isAdmin()) {
+      const n = annoncesEnCours().length;
+      h += `<a class="carte retours-lien" href="#/annonces"><span class="ri ri-annonce">${IC.annonce}</span><span class="nom"><b>${tr("Annonces à l'ouverture")}</b><small>${n ? tr('{n} en cours', { n: pluriel(n, 'annonce') }) : tr('Aucune en cours')}</small></span></a>`;
+    }
     if (attente.length) {
       h += `<h3 class="titre-section">${tr('Comptes à valider')} (${attente.length})</h3>`;
       h += attente.map((c) => `<section class="carte attente-carte"><b>${esc(nomComplet(c))}</b><p class="discret">${esc(c.email)} · ${esc(fDate.format(new Date(c.cree_le)))}</p>
@@ -1803,6 +1817,93 @@
       <section class="carte"><input type="search" placeholder="${tr('Rechercher un nom ou un email')}" data-input="bureau-filtre" value="${esc(S.bureauFiltre)}" aria-label="${tr('Rechercher')}">
       <ul class="liste" id="liste-comptes">${listeComptesHtml()}</ul></section>`;
     return { titre: tr('Bureau'), html: h };
+  }
+
+  /* ---------- Annonces à l'ouverture (Vince, 24/12) : une info importante ou les nouveautés de l'appli ----------
+     Écrites par les administrateurs. Chacun voit une fois celles en cours en ouvrant l'appli (vu = gardé sur le téléphone),
+     et peut les revoir depuis son profil. Le texte reste tel qu'il a été écrit (pas traduit). */
+  const enCours = (a) => !!a.active && (!a.jusqu_au || a.jusqu_au >= today());
+  const annoncesEnCours = () => S.annonces.filter(enCours);
+  const cleAnnonces = () => `scsp.annonces.${S.me.id}`;
+  function annoncesVues() { try { return new Set(JSON.parse(stock.get(cleAnnonces()) || '[]').map(String)); } catch (e) { return new Set(); } }
+  function marquerAnnoncesVues(ids) {
+    const v = annoncesVues();
+    ids.forEach((id) => v.add(String(id)));
+    stock.set(cleAnnonces(), JSON.stringify([...v].slice(-200)));
+  }
+  const typeAnnonce = (t) => tr(t === 'nouveautes' ? "Nouveautés de l'appli" : 'Info importante');
+  // Une ligne qui commence par « - » devient un point de liste ; les liens deviennent cliquables.
+  function texteAnnonce(t) {
+    const out = [];
+    let liste = [];
+    const fin = () => { if (liste.length) { out.push(`<ul>${liste.join('')}</ul>`); liste = []; } };
+    for (const ligne of String(t || '').split('\n')) {
+      const m = ligne.match(/^\s*[-•*]\s+(.*)$/);
+      if (m) liste.push(`<li>${linkify(esc(m[1]))}</li>`);
+      else { fin(); if (ligne.trim()) out.push(`<p>${linkify(esc(ligne))}</p>`); }
+    }
+    fin();
+    return out.join('');
+  }
+  const annonceHtml = (a, id) => `<div class="annonce ${a.type === 'nouveautes' ? 'nouveautes' : 'info'}">
+      <div class="annonce-tete"><span class="badge ${a.type === 'nouveautes' ? 'nouv' : 'dom'}">${typeAnnonce(a.type)}</span><span class="discret">${esc(fDate.format(new Date(a.cree_le)))}</span></div>
+      <h3${id ? ` id="${id}"` : ''}>${esc(a.titre)}</h3><div class="annonce-texte">${texteAnnonce(a.texte)}</div></div>`;
+
+  function montrerAnnonces(liste) {
+    // Pas encore vues, les infos importantes d'abord, puis les nouveautés de l'appli.
+    const l = liste || annoncesEnCours().filter((a) => !annoncesVues().has(String(a.id)))
+      .sort((a, b) => (a.type === 'nouveautes') - (b.type === 'nouveautes'));
+    if (!l.length || document.getElementById('annonce-pop')) return;
+    S.annoncesOuvertes = l.map((a) => a.id);
+    const box = document.createElement('div');
+    box.id = 'annonce-pop';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-labelledby', 'annonce-titre-0');
+    box.innerHTML = `<div class="annonce-boite">${l.map((a, i) => annonceHtml(a, `annonce-titre-${i}`)).join('')}
+      <button type="button" class="btn plein" data-act="annonce-ok">${tr("J'ai compris")}</button></div>`;
+    document.body.appendChild(box);
+    box.querySelector('[data-act="annonce-ok"]').focus();
+  }
+  function fermerAnnonces() {
+    const box = document.getElementById('annonce-pop');
+    if (!box) return;
+    marquerAnnoncesVues(S.annoncesOuvertes || []);
+    S.annoncesOuvertes = null;
+    box.remove();
+  }
+
+  function vueAnnonces() {
+    const admin = isAdmin();
+    const liste = admin ? S.annonces : annoncesEnCours();
+    let h = admin ? `<section class="carte"><p class="discret">${tr("Une annonce s'affiche une fois à chaque membre, quand il ouvre l'appli : une info importante, ou les nouveautés de l'appli. Seuls les administrateurs les écrivent.")}</p>
+      <a class="btn" href="#/annonce">${tr('Nouvelle annonce')}</a></section>` : '';
+    h += liste.map((a) => {
+      const etat = !a.active ? tr('Arrêtée') : !enCours(a) ? tr('Terminée') : a.jusqu_au ? tr("En cours jusqu'au {d}", { d: esc(fDate.format(new Date(`${a.jusqu_au}T12:00:00`))) }) : tr('En cours');
+      return `<section class="carte annonce-carte${enCours(a) ? '' : ' finie'}">${annonceHtml(a)}
+        ${admin ? `<p class="discret annonce-etat">${etat}</p><div class="boutons">
+          <button type="button" class="btn petit sec" data-act="annonce-apercu" data-id="${a.id}">${tr('Aperçu')}</button>
+          <a class="btn petit sec" href="#/annonce/${a.id}">${tr('Modifier')}</a>
+          <button type="button" class="btn petit sec" data-act="annonce-active" data-id="${a.id}" data-val="${a.active ? '' : '1'}">${tr(a.active ? 'Arrêter' : 'Remettre')}</button>
+          <button type="button" class="btn petit danger" data-act="annonce-suppr" data-id="${a.id}">${tr('Supprimer')}</button></div>` : ''}</section>`;
+    }).join('') || `<div class="vide">${tr('Aucune annonce pour le moment.')}</div>`;
+    return { titre: tr('Annonces'), html: h };
+  }
+
+  function vueFormAnnonce(r) {
+    if (!isAdmin()) return { titre: tr('Annonce'), html: `<div class="vide">${tr('Réservé aux administrateurs.')}</div>` };
+    const a = r.a ? S.annonces.find((x) => String(x.id) === r.a) : null;
+    if (r.a && !a) return { titre: tr('Annonce'), html: `<div class="vide">${tr('Annonce introuvable.')}</div>` };
+    const v = a || { type: 'info', titre: '', texte: '', jusqu_au: '' };
+    const h = `<form class="carte" data-form="annonce" data-id="${a ? a.id : ''}">
+      <div class="champ"><span>${tr("C'est…")}</span><div class="radios"><label><input type="radio" name="type" value="info"${v.type !== 'nouveautes' ? ' checked' : ''}> ${tr('Une info importante')}</label><label><input type="radio" name="type" value="nouveautes"${v.type === 'nouveautes' ? ' checked' : ''}> ${tr("Les nouveautés de l'appli")}</label></div></div>
+      <label class="champ"><span>${tr('Titre')}</span><input name="titre" required maxlength="120" value="${esc(v.titre)}" placeholder="${tr('Ex. : Pas d\'entraînement mercredi')}"></label>
+      <label class="champ"><span>${tr('Texte')}</span><textarea name="texte" rows="8" required maxlength="3000" aria-describedby="aide-annonce">${esc(v.texte)}</textarea></label>
+      <p class="discret petit-aide" id="aide-annonce">${tr('Une ligne qui commence par « - » devient un point de liste. Les liens deviennent cliquables.')}</p>
+      <label class="champ"><span>${tr("Afficher jusqu'au (facultatif)")}</span><input type="date" name="jusqu_au" value="${esc(v.jusqu_au || '')}"></label>
+      <p class="discret petit-aide">${tr(a ? "Ceux qui l'ont déjà vue ne la reverront pas à l'ouverture : elle reste dans « Annonces » de leur profil." : "Elle s'affichera une fois à chaque membre, à sa prochaine ouverture de l'appli.")}</p>
+      <button class="btn plein">${tr(a ? 'Enregistrer' : "Publier l'annonce")}</button></form>`;
+    return { titre: tr(a ? "Modifier l'annonce" : 'Nouvelle annonce'), html: h };
   }
 
   /* ---------- Idées et problèmes (bulle 💡) ---------- */
@@ -2024,6 +2125,10 @@
       <label class="champ"><span>${tr('Téléphone (facultatif)')}</span><input type="tel" name="telephone" maxlength="25" inputmode="tel" autocomplete="tel" placeholder="06 12 34 56 78" value="${esc(tel)}" aria-describedby="aide-tel"></label>
       <p class="discret petit-aide" id="aide-tel">${tr('Visible des dirigeants et des coachs de vos catégories. Si vous êtes coach, les joueurs et les parents de vos équipes le voient aussi.')}</p>
       <button class="btn sec">${tr('Enregistrer')}</button></form>`;
+    const nAnn = annoncesEnCours().length;
+    if (nAnn || isAdmin()) {
+      h += `<a class="carte retours-lien" href="#/annonces"><span class="ri ri-annonce">${IC.annonce}</span><span class="nom"><b>${tr('Annonces')}</b><small>${nAnn ? tr('Infos importantes et nouveautés de l\'appli ({n})', { n: nAnn }) : tr('Aucune en cours')}</small></span></a>`;
+    }
     const autonome = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
     if (!autonome) {
       h += `<section class="carte"><h3>${tr("Installer l'appli")}</h3>
@@ -2132,6 +2237,22 @@
       });
     },
     'retours-vue': (el) => { S.retoursVue = el.dataset.vue; rendu(); },
+    'annonce-ok': () => fermerAnnonces(),
+    'annonce-apercu': (el) => { const a = S.annonces.find((x) => String(x.id) === el.dataset.id); if (a) montrerAnnonces([a]); },
+    'annonce-active': (el) => run(el, async () => {
+      const active = el.dataset.val === '1';
+      await q(sb.from('annonces').update({ active }).eq('id', el.dataset.id).select('id').single());
+      await reload('annonces');
+      toast(active ? 'Annonce remise en ligne' : 'Annonce arrêtée');
+      rendu();
+    }),
+    'annonce-suppr': (el) => run(el, async () => {
+      if (!demander('Supprimer cette annonce ?')) return;
+      await q(sb.from('annonces').delete().eq('id', el.dataset.id));
+      await reload('annonces');
+      toast('Supprimé');
+      rendu();
+    }),
     'retour-traite': (el) => run(el, async () => {
       const traite = el.dataset.val === '1';
       await q(sb.from('retours').update({ traite }).eq('id', el.dataset.id));
@@ -2345,6 +2466,22 @@
   };
 
   const FORM = {
+    annonce: (f) => {
+      const e = f.elements;
+      const row = { type: e.type.value === 'nouveautes' ? 'nouveautes' : 'info', titre: e.titre.value.trim(), texte: e.texte.value.trim(), jusqu_au: e.jusqu_au.value || null };
+      if (!row.titre || !row.texte) { toast('Écrivez un titre et un texte', 'err'); return; }
+      busy(f, async () => {
+        if (f.dataset.id) {
+          await q(sb.from('annonces').update(row).eq('id', f.dataset.id).select('id').single());
+        } else {
+          const n = await q(sb.from('annonces').insert(row).select('id').single());
+          marquerAnnoncesVues([n.id]); // celui qui l'écrit ne la reçoit pas à l'ouverture
+        }
+        await reload('annonces');
+        toast(f.dataset.id ? 'Annonce enregistrée' : 'Annonce publiée : chacun la verra en ouvrant l\'appli');
+        location.hash = '#/annonces';
+      });
+    },
     idee: (f) => {
       const texte = f.elements.texte.value.trim();
       if (!texte) { toast('Écrivez votre message', 'err'); return; }
@@ -2660,6 +2797,7 @@
     }
   });
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.getElementById('annonce-pop')) { fermerAnnonces(); return; }
     if (visio) {
       if (e.key === 'Escape') { fermerPhoto(); return; }
       if (e.key === 'ArrowLeft') { photoVoisine(-1); return; }

@@ -176,6 +176,20 @@ create table if not exists public.retours (
   cree_le timestamptz not null default now()
 );
 
+-- Annonces à l'ouverture de l'appli (Vince, 24/12) : une info importante, ou les nouveautés de l'appli.
+-- Écrites par les administrateurs. Chaque membre validé voit celles en cours, une fois, en ouvrant l'appli
+-- (ce qui a été vu est gardé sur le téléphone). « jusqu_au » : dernier jour d'affichage (facultatif).
+create table if not exists public.annonces (
+  id bigint generated always as identity primary key,
+  type text not null default 'info' check (type in ('info', 'nouveautes')),
+  titre text not null check (char_length(titre) between 1 and 120),
+  texte text not null check (char_length(texte) between 1 and 3000),
+  jusqu_au date,
+  active boolean not null default true,
+  auteur uuid default auth.uid () references public.profils (id) on delete set null,
+  cree_le timestamptz not null default now()
+);
+
 -- Classements FFF : un par équipe (« Seniors 1 », « U13 2 »…), recopiés de la FFF avec le calendrier
 -- (supabase/classements.sql). lignes = [{rang, equipe, pts, j, g, n, p, f, pen, bp, bc}, …] dans l'ordre FFF.
 create table if not exists public.classements (
@@ -201,7 +215,8 @@ grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on
   public.categories, public.profils, public.adhesions, public.joueurs, public.responsables,
   public.matchs, public.convocations, public.benevolat, public.messages,
-  public.entrainements, public.presences, public.retours, public.classements, public.coordonnees
+  public.entrainements, public.presences, public.retours, public.classements, public.coordonnees,
+  public.annonces
   to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
@@ -551,6 +566,7 @@ alter table public.messages enable row level security;
 alter table public.entrainements enable row level security;
 alter table public.presences enable row level security;
 alter table public.retours enable row level security;
+alter table public.annonces enable row level security;
 alter table public.classements enable row level security;
 alter table public.coordonnees enable row level security;
 
@@ -731,6 +747,18 @@ create policy retours_supprimer on public.retours for delete to authenticated
   using (public.est_admin ());
 revoke update on public.retours from anon, authenticated;
 grant update (traite) on public.retours to authenticated;
+
+-- Annonces : les membres validés lisent celles en cours ; les administrateurs les voient toutes et les gèrent.
+drop policy if exists annonces_lire on public.annonces;
+create policy annonces_lire on public.annonces for select to authenticated
+  using (public.est_admin ()
+         or (public.est_valide () and active
+             and (jusqu_au is null or jusqu_au >= (now () at time zone 'Europe/Paris')::date)));
+drop policy if exists annonces_gerer on public.annonces;
+create policy annonces_gerer on public.annonces for all to authenticated
+  using (public.est_admin ()) with check (public.est_admin ());
+revoke update on public.annonces from anon, authenticated;
+grant update (type, titre, texte, jusqu_au, active) on public.annonces to authenticated;
 
 grant execute on all functions in schema public to authenticated;
 
