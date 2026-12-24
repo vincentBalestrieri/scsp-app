@@ -1481,27 +1481,27 @@
 
   function vueFormSeance(r) {
     const e = r.nom === 'modif-seance' ? parId(S.entr, r.a) : null;
-    if (r.nom === 'modif-seance' && !e) return { titre: 'Entraînement', html: '<div class="vide">Cette séance n\'existe plus.</div>' };
+    if (r.nom === 'modif-seance' && !e) return { titre: tr('Entraînement'), html: `<div class="vide">${tr("Cette séance n'existe plus.")}</div>` };
     const cats = coachCats().filter((c) => !enVeille(c));
-    if ((e && !isCoach(e.categorie)) || (!e && !cats.length)) return { titre: 'Entraînement', html: '<div class="vide">Réservé aux coachs et aux dirigeants.</div>' };
+    if ((e && !isCoach(e.categorie)) || (!e && !cats.length)) return { titre: tr('Entraînement'), html: `<div class="vide">${tr('Réservé aux coachs et aux dirigeants.')}</div>` };
     const v = e || { categorie: cats[0], jour: today(), heure: '18:00', fin: '19:30', lieu: LIEU_ENTR, note: '' };
     let h = `<form class="carte" data-form="seance" data-id="${e ? e.id : ''}">`;
-    h += e ? `<p><b>Entraînement ${esc(catNom(e.categorie))}</b></p>`
-      : `<label class="champ"><span>Catégorie</span><select name="categorie">${S.cats.filter((c) => cats.includes(c.id)).map((c) => opt(c.id, c.nom, v.categorie)).join('')}</select></label>`;
-    h += `<label class="champ"><span>${e ? 'Date' : 'Date (première séance)'}</span><input type="date" name="jour" required value="${esc(v.jour)}"></label>
-      <div class="deux"><label class="champ"><span>Début</span><input type="time" name="heure" required value="${hhmm(v.heure)}"></label>
-      <label class="champ"><span>Fin</span><input type="time" name="fin" value="${hhmm(v.fin)}"></label></div>
-      <label class="champ"><span>Lieu</span><input name="lieu" maxlength="200" value="${esc(v.lieu)}"></label>
-      <label class="champ"><span>Infos (facultatif)</span><textarea name="note" rows="2" maxlength="500" placeholder="ex. Prévoir les chaussures stabilisées">${esc(v.note)}</textarea></label>`;
+    h += e ? `<p><b>${tr('Entraînement {c}', { c: esc(catNom(e.categorie)) })}</b></p>`
+      : `<label class="champ"><span>${tr('Catégorie')}</span><select name="categorie">${S.cats.filter((c) => cats.includes(c.id)).map((c) => opt(c.id, tr(c.nom), v.categorie)).join('')}</select></label>`;
+    h += `<label class="champ"><span>${tr(e ? 'Date' : 'Date (première séance)')}</span><input type="date" name="jour" required value="${esc(v.jour)}"></label>
+      <div class="deux"><label class="champ"><span>${tr('Début')}</span><input type="time" name="heure" required value="${hhmm(v.heure)}"></label>
+      <label class="champ"><span>${tr('Fin')}</span><input type="time" name="fin" value="${hhmm(v.fin)}"></label></div>
+      <label class="champ"><span>${tr('Lieu')}</span><input name="lieu" maxlength="200" value="${esc(v.lieu)}"></label>
+      <label class="champ"><span>${tr('Infos (facultatif)')}</span><textarea name="note" rows="2" maxlength="500" placeholder="${tr('ex. Prévoir les chaussures stabilisées')}">${esc(v.note)}</textarea></label>`;
     if (!e) {
-      h += `<label class="champ"><span>Répéter</span><select name="repetition">${opt('0', 'Une seule fois', '7')}${opt('7', 'Chaque semaine', '7')}${opt('14', 'Toutes les 2 semaines', '7')}</select></label>
-        <label class="champ"><span>Jusqu'au (si répété)</span><input type="date" name="jusqua" value="${finSaison()}"></label>
-        <label class="coche"><input type="checkbox" name="annoncer" checked> <span>Annoncer dans la discussion de la catégorie${cats.some((c) => !peutEcrire(c)) ? ' (si vous en êtes membre)' : ''}</span></label>`;
+      h += `<label class="champ"><span>${tr('Répéter')}</span><select name="repetition">${opt('0', tr('Une seule fois'), '7')}${opt('7', tr('Chaque semaine'), '7')}${opt('14', tr('Toutes les 2 semaines'), '7')}</select></label>
+        <label class="champ"><span>${tr("Jusqu'au (si répété)")}</span><input type="date" name="jusqua" value="${finSaison()}"></label>
+        <label class="coche"><input type="checkbox" name="annoncer" checked> <span>${tr(cats.some((c) => !peutEcrire(c)) ? 'Annoncer dans la discussion de la catégorie (si vous en êtes membre)' : 'Annoncer dans la discussion de la catégorie')}</span></label>`;
     } else if (e.serie) {
-      h += `<div class="champ"><span>Appliquer les changements à</span><div class="radios"><label><input type="radio" name="portee" value="une" checked> Cette séance</label><label><input type="radio" name="portee" value="suite"> Celle-ci et les suivantes</label></div></div>`;
+      h += `<div class="champ"><span>${tr('Appliquer les changements à')}</span><div class="radios"><label><input type="radio" name="portee" value="une" checked> ${tr('Cette séance')}</label><label><input type="radio" name="portee" value="suite"> ${tr('Celle-ci et les suivantes')}</label></div></div>`;
     }
-    h += `<button class="btn plein">${e ? 'Enregistrer' : 'Programmer'}</button></form>`;
-    return { titre: e ? 'Modifier la séance' : 'Programmer un entraînement', html: h };
+    h += `<button class="btn plein">${tr(e ? 'Enregistrer' : 'Programmer')}</button></form>`;
+    return { titre: tr(e ? 'Modifier la séance' : 'Programmer un entraînement'), html: h };
   }
 
   function ligneMatch(m, avecDate) {
@@ -1665,32 +1665,32 @@
   /* ---------- Formulaire match ---------- */
   function vueFormMatch(r) {
     const m = r.nom === 'modifier' ? parId(S.matchs, r.a) : null;
-    if (r.nom === 'modifier' && !m) return { titre: 'Modifier', html: '<div class="vide">Ce match n\'existe plus.</div>' };
+    if (r.nom === 'modifier' && !m) return { titre: tr('Modifier'), html: `<div class="vide">${tr("Ce match n'existe plus.")}</div>` };
     const cats = coachCats();
-    if ((m && !isCoach(m.categorie)) || (!m && !cats.length)) return { titre: 'Match', html: '<div class="vide">Réservé aux coachs et aux dirigeants.</div>' };
+    if ((m && !isCoach(m.categorie)) || (!m && !cats.length)) return { titre: tr('Match'), html: `<div class="vide">${tr('Réservé aux coachs et aux dirigeants.')}</div>` };
     const v = m || {
       type: 'Match', categorie: cats[0], equipe: '', adversaire: '', domicile: true, competition: '', jour: today(),
       heure: '', rdv: '', lieu: '', arbitre_designe: false, buts_pour: null, buts_contre: null, note: '',
     };
     const h = `<form class="carte" data-form="match" data-id="${m ? m.id : ''}">
-      ${m && m.fff && m.fff.startsWith('/competition/') ? '<p class="discret">Match importé de la FFF : une prochaine mise à jour du calendrier peut changer la date, l\'heure, le lieu ou le score.</p>' : ''}
-      <div class="deux"><label class="champ"><span>Type</span><select name="type">${['Match', 'Plateau', 'Tournoi', 'Événement'].map((x) => opt(x, x, v.type)).join('')}</select></label>
-      <label class="champ"><span>Catégorie</span><select name="categorie">${isDir() ? opt('', 'Tout le club', v.categorie || '') : ''}${S.cats.filter((c) => cats.includes(c.id) || c.id === v.categorie).map((c) => opt(c.id, c.nom, v.categorie)).join('')}</select></label></div>
-      <label class="champ"><span>Équipe (ou titre d'un événement)</span><input name="equipe" required maxlength="80" value="${esc(v.equipe)}" list="liste-equipes" placeholder="ex. Seniors 1, U13 2, Loto du club"></label>
+      ${m && m.fff && m.fff.startsWith('/competition/') ? `<p class="discret">${tr("Match importé de la FFF : une prochaine mise à jour du calendrier peut changer la date, l'heure, le lieu ou le score.")}</p>` : ''}
+      <div class="deux"><label class="champ"><span>${tr('Type')}</span><select name="type">${['Match', 'Plateau', 'Tournoi', 'Événement'].map((x) => opt(x, tr(x), v.type)).join('')}</select></label>
+      <label class="champ"><span>${tr('Catégorie')}</span><select name="categorie">${isDir() ? opt('', tr('Tout le club'), v.categorie || '') : ''}${S.cats.filter((c) => cats.includes(c.id) || c.id === v.categorie).map((c) => opt(c.id, tr(c.nom), v.categorie)).join('')}</select></label></div>
+      <label class="champ"><span>${tr("Équipe (ou titre d'un événement)")}</span><input name="equipe" required maxlength="80" value="${esc(v.equipe)}" list="liste-equipes" placeholder="${tr('ex. Seniors 1, U13 2, Loto du club')}"></label>
       <datalist id="liste-equipes">${equipesListe().map((e) => `<option value="${esc(e)}">`).join('')}</datalist>
-      <label class="champ"><span>Adversaire (ou club qui reçoit)</span><input name="adversaire" maxlength="80" value="${esc(v.adversaire)}"></label>
-      <div class="champ"><span>Terrain</span><div class="radios"><label><input type="radio" name="domicile" value="1"${v.domicile ? ' checked' : ''}> Domicile</label><label><input type="radio" name="domicile" value="0"${v.domicile ? '' : ' checked'}> Extérieur</label></div></div>
-      <label class="champ"><span>Compétition</span><input name="competition" maxlength="150" value="${esc(v.competition)}"></label>
-      <div class="deux"><label class="champ"><span>Date</span><input type="date" name="jour" required value="${esc(v.jour)}"></label>
-      <label class="champ"><span>Heure</span><input type="time" name="heure" value="${hhmm(v.heure)}"></label></div>
-      <label class="champ"><span>Rendez-vous</span><input type="time" name="rdv" value="${hhmm(v.rdv)}"></label>
-      <label class="champ"><span>Lieu (adresse)</span><input name="lieu" maxlength="200" value="${esc(v.lieu)}" placeholder="À domicile : Stade de la Moutte"></label>
-      <label class="coche"><input type="checkbox" name="arbitre_designe"${v.arbitre_designe ? ' checked' : ''}> <span>Arbitre central désigné par le district</span></label>
-      <div class="deux"><label class="champ"><span>Buts SCSP</span><input type="number" min="0" max="99" inputmode="numeric" name="buts_pour" value="${v.buts_pour == null ? '' : v.buts_pour}"></label>
-      <label class="champ"><span>Buts adversaire</span><input type="number" min="0" max="99" inputmode="numeric" name="buts_contre" value="${v.buts_contre == null ? '' : v.buts_contre}"></label></div>
-      <label class="champ"><span>Infos (facultatif)</span><textarea name="note" rows="3" maxlength="1000">${esc(v.note)}</textarea></label>
-      <button class="btn plein">Enregistrer</button></form>`;
-    return { titre: m ? 'Modifier le match' : 'Nouveau rendez-vous', html: h };
+      <label class="champ"><span>${tr('Adversaire (ou club qui reçoit)')}</span><input name="adversaire" maxlength="80" value="${esc(v.adversaire)}"></label>
+      <div class="champ"><span>${tr('Terrain')}</span><div class="radios"><label><input type="radio" name="domicile" value="1"${v.domicile ? ' checked' : ''}> ${tr('Domicile')}</label><label><input type="radio" name="domicile" value="0"${v.domicile ? '' : ' checked'}> ${tr('Extérieur')}</label></div></div>
+      <label class="champ"><span>${tr('Compétition')}</span><input name="competition" maxlength="150" value="${esc(v.competition)}"></label>
+      <div class="deux"><label class="champ"><span>${tr('Date')}</span><input type="date" name="jour" required value="${esc(v.jour)}"></label>
+      <label class="champ"><span>${tr('Heure')}</span><input type="time" name="heure" value="${hhmm(v.heure)}"></label></div>
+      <label class="champ"><span>${tr('Rendez-vous')}</span><input type="time" name="rdv" value="${hhmm(v.rdv)}"></label>
+      <label class="champ"><span>${tr('Lieu (adresse)')}</span><input name="lieu" maxlength="200" value="${esc(v.lieu)}" placeholder="${tr('À domicile : Stade de la Moutte')}"></label>
+      <label class="coche"><input type="checkbox" name="arbitre_designe"${v.arbitre_designe ? ' checked' : ''}> <span>${tr('Arbitre central désigné par le district')}</span></label>
+      <div class="deux"><label class="champ"><span>${tr('Buts SCSP')}</span><input type="number" min="0" max="99" inputmode="numeric" name="buts_pour" value="${v.buts_pour == null ? '' : v.buts_pour}"></label>
+      <label class="champ"><span>${tr('Buts adversaire')}</span><input type="number" min="0" max="99" inputmode="numeric" name="buts_contre" value="${v.buts_contre == null ? '' : v.buts_contre}"></label></div>
+      <label class="champ"><span>${tr('Infos (facultatif)')}</span><textarea name="note" rows="3" maxlength="1000">${esc(v.note)}</textarea></label>
+      <button class="btn plein">${tr('Enregistrer')}</button></form>`;
+    return { titre: tr(m ? 'Modifier le match' : 'Nouveau rendez-vous'), html: h };
   }
 
   /* ---------- Équipes ---------- */
@@ -1737,29 +1737,29 @@
   function vueJoueur(r) {
     const nouveau = r.a === 'nouveau';
     const j = nouveau ? { id: '', categorie: r.b, prenom: '', nom: '', numero: null, poste: '', compte: null } : parId(S.joueurs, r.a);
-    if (!j) return { titre: 'Joueur', html: '<div class="vide">Ce joueur n\'existe plus.</div>' };
-    if (!isCoach(j.categorie)) return { titre: 'Joueur', html: '<div class="vide">Réservé aux coachs de la catégorie.</div>' };
+    if (!j) return { titre: tr('Joueur'), html: `<div class="vide">${tr("Ce joueur n'existe plus.")}</div>` };
+    if (!isCoach(j.categorie)) return { titre: tr('Joueur'), html: `<div class="vide">${tr('Réservé aux coachs de la catégorie.')}</div>` };
     const cats = coachCats();
     const comptes = comptesValides();
     const enfant = petits(j.categorie);
     let h = `<form class="carte" data-form="joueur" data-id="${j.id}">
-      <div class="deux"><label class="champ"><span>Prénom</span><input name="prenom" required maxlength="60" value="${esc(j.prenom)}"></label>
-      <label class="champ"><span>Nom</span><input name="nom" maxlength="60" value="${esc(j.nom)}"></label></div>
-      ${enfant ? '' : `<div class="deux"><label class="champ"><span>Numéro</span><input type="number" name="numero" min="0" max="99" inputmode="numeric" value="${j.numero == null ? '' : j.numero}"></label>
-      <label class="champ"><span>Poste</span><input name="poste" maxlength="40" list="liste-postes" value="${esc(j.poste)}"></label></div>
-      <datalist id="liste-postes"><option value="Gardien"><option value="Défenseur"><option value="Milieu"><option value="Attaquant"></datalist>`}
-      <label class="champ"><span>Catégorie</span><select name="categorie">${S.cats.filter((c) => cats.includes(c.id)).map((c) => opt(c.id, c.nom, j.categorie)).join('')}</select></label>
-      ${enfant ? '' : `<label class="champ"><span>Compte du joueur dans l'appli (s'il en a un)</span><select name="compte"><option value="">Aucun</option>${comptes.map((p) => opt(p.id, nomComplet(p), j.compte || '')).join('')}</select></label>`}
-      <button class="btn plein">Enregistrer</button></form>`;
+      <div class="deux"><label class="champ"><span>${tr('Prénom')}</span><input name="prenom" required maxlength="60" value="${esc(j.prenom)}"></label>
+      <label class="champ"><span>${tr('Nom')}</span><input name="nom" maxlength="60" value="${esc(j.nom)}"></label></div>
+      ${enfant ? '' : `<div class="deux"><label class="champ"><span>${tr('Numéro')}</span><input type="number" name="numero" min="0" max="99" inputmode="numeric" value="${j.numero == null ? '' : j.numero}"></label>
+      <label class="champ"><span>${tr('Poste')}</span><input name="poste" maxlength="40" list="liste-postes" value="${esc(j.poste)}"></label></div>
+      <datalist id="liste-postes">${['Gardien', 'Défenseur', 'Milieu', 'Attaquant'].map((x) => `<option value="${x}">${anglais() ? tr(x) : ''}</option>`).join('')}</datalist>`}
+      <label class="champ"><span>${tr('Catégorie')}</span><select name="categorie">${S.cats.filter((c) => cats.includes(c.id)).map((c) => opt(c.id, tr(c.nom), j.categorie)).join('')}</select></label>
+      ${enfant ? '' : `<label class="champ"><span>${tr("Compte du joueur dans l'appli (s'il en a un)")}</span><select name="compte"><option value="">${tr('Aucun')}</option>${comptes.map((p) => opt(p.id, nomComplet(p), j.compte || '')).join('')}</select></label>`}
+      <button class="btn plein">${tr('Enregistrer')}</button></form>`;
     if (!nouveau) {
       const parents = S.resp.filter((x) => x.joueur_id === j.id);
-      h += `<section class="carte"><h3>Parents</h3><ul class="liste">${parents.map((x) => `<li><div class="ligne"><span class="nom">${esc(nomDe(x.user_id))}</span>${telLien(x.user_id)}<button class="lien" data-act="delier" data-joueur="${j.id}" data-user="${x.user_id}">retirer</button></div></li>`).join('') || '<li><div class="ligne discret">Aucun parent lié.</div></li>'}</ul>
-        <div class="ajout"><select aria-label="Compte du parent"><option value="">Choisir un compte…</option>${comptes.filter((p) => !parents.some((x) => x.user_id === p.id)).map((p) => opt(p.id, nomComplet(p), '')).join('')}</select>
-        <button class="btn sec" data-act="lier-parent" data-joueur="${j.id}">Lier</button></div>
-        <p class="discret">Le parent pourra répondre aux convocations et verra la discussion ${esc(catNom(j.categorie))}.</p></section>
-        <section class="carte"><button class="btn danger" data-act="suppr-joueur" data-id="${j.id}">Retirer ce joueur</button></section>`;
+      h += `<section class="carte"><h3>${tr('Parents')}</h3><ul class="liste">${parents.map((x) => `<li><div class="ligne"><span class="nom">${esc(nomDe(x.user_id))}</span>${telLien(x.user_id)}<button class="lien" data-act="delier" data-joueur="${j.id}" data-user="${x.user_id}">${tr('retirer')}</button></div></li>`).join('') || `<li><div class="ligne discret">${tr('Aucun parent lié.')}</div></li>`}</ul>
+        <div class="ajout"><select aria-label="${tr('Compte du parent')}"><option value="">${tr('Choisir un compte…')}</option>${comptes.filter((p) => !parents.some((x) => x.user_id === p.id)).map((p) => opt(p.id, nomComplet(p), '')).join('')}</select>
+        <button class="btn sec" data-act="lier-parent" data-joueur="${j.id}">${tr('Lier')}</button></div>
+        <p class="discret">${tr('Le parent pourra répondre aux convocations et verra la discussion {c}.', { c: esc(catNom(j.categorie)) })}</p></section>
+        <section class="carte"><button class="btn danger" data-act="suppr-joueur" data-id="${j.id}">${tr('Retirer ce joueur')}</button></section>`;
     }
-    return { titre: nouveau ? (petits(j.categorie) ? 'Nouvel enfant' : 'Nouveau joueur') : nomJoueur(j), html: h };
+    return { titre: nouveau ? tr(petits(j.categorie) ? 'Nouvel enfant' : 'Nouveau joueur') : nomJoueur(j), html: h };
   }
 
   /* ---------- Bureau ---------- */
@@ -1773,32 +1773,32 @@
   }
 
   function vueBureau() {
-    if (!isDir()) return { titre: 'Bureau', html: '<div class="vide">Réservé aux dirigeants.</div>' };
-    if (!S.comptes) { chargerComptes(false); return { titre: 'Bureau', html: '<div class="vide">Chargement…</div>' }; }
+    if (!isDir()) return { titre: tr('Bureau'), html: `<div class="vide">${tr('Réservé aux dirigeants.')}</div>` };
+    if (!S.comptes) { chargerComptes(false); return { titre: tr('Bureau'), html: `<div class="vide">${tr('Chargement…')}</div>` }; }
     const attente = S.comptes.filter((c) => c.statut === 'en_attente');
     let h = '';
     if (isAdmin()) {
       if (!S.retours) chargerRetours();
       const n = (S.retours || []).filter((x) => !x.traite).length;
-      h += `<a class="carte retours-lien" href="#/retours"><span class="ri">${IC.idee}</span><span class="nom"><b>Idées et problèmes</b><small>${S.retours ? (n ? `${pluriel(n, 'message')} à traiter` : 'Rien de nouveau') : 'Chargement…'} · visibles des administrateurs seulement</small></span>${n ? `<b class="pastille-n">${n}</b>` : ''}</a>`;
+      h += `<a class="carte retours-lien" href="#/retours"><span class="ri">${IC.idee}</span><span class="nom"><b>${tr('Idées et problèmes')}</b><small>${S.retours ? (n ? tr('{n} à traiter', { n: pluriel(n, 'message') }) : tr('Rien de nouveau')) : tr('Chargement…')} · ${tr('visibles des administrateurs seulement')}</small></span>${n ? `<b class="pastille-n">${n}</b>` : ''}</a>`;
     }
     if (attente.length) {
-      h += `<h3 class="titre-section">Comptes à valider (${attente.length})</h3>`;
+      h += `<h3 class="titre-section">${tr('Comptes à valider')} (${attente.length})</h3>`;
       h += attente.map((c) => `<section class="carte attente-carte"><b>${esc(nomComplet(c))}</b><p class="discret">${esc(c.email)} · ${esc(fDate.format(new Date(c.cree_le)))}</p>
         ${c.demande ? `<blockquote>${esc(c.demande)}</blockquote>` : ''}
-        <div class="boutons"><button class="btn" data-act="valider" data-id="${c.id}">Valider</button><button class="btn danger" data-act="refuser" data-id="${c.id}">Refuser</button></div></section>`).join('');
+        <div class="boutons"><button class="btn" data-act="valider" data-id="${c.id}">${tr('Valider')}</button><button class="btn danger" data-act="refuser" data-id="${c.id}">${tr('Refuser')}</button></div></section>`).join('');
     }
-    h += `<h3 class="titre-section">Le club</h3><section class="carte"><div class="boutons">
-        <a class="btn sec" href="#/nouveau">Ajouter un match ou un événement</a>
-        <a class="btn sec" href="#/import">Mettre à jour le calendrier FFF</a>
-        <button class="btn sec" data-act="actualiser">Actualiser</button></div></section>`;
-    h += `<h3 class="titre-section">Catégories</h3><section class="carte"><ul class="liste">${S.cats.map((c) => `<li><div class="ligne">
-        <span class="nom">${esc(c.nom)}<small>${c.en_veille ? "En veille : pas d'équipe engagée" : 'Active'}</small></span>
-        ${isAdmin() ? `<button class="lien" data-act="veille" data-cat="${esc(c.id)}" data-val="${c.en_veille ? '' : '1'}">${c.en_veille ? 'Réactiver' : 'Mettre en veille'}</button>` : ''}</div></li>`).join('')}</ul></section>`;
-    h += `<h3 class="titre-section">Membres (${S.comptes.length - attente.length})</h3>
-      <section class="carte"><input type="search" placeholder="Rechercher un nom ou un email" data-input="bureau-filtre" value="${esc(S.bureauFiltre)}" aria-label="Rechercher">
+    h += `<h3 class="titre-section">${tr('Le club')}</h3><section class="carte"><div class="boutons">
+        <a class="btn sec" href="#/nouveau">${tr('Ajouter un match ou un événement')}</a>
+        <a class="btn sec" href="#/import">${tr('Mettre à jour le calendrier FFF')}</a>
+        <button class="btn sec" data-act="actualiser">${tr('Actualiser')}</button></div></section>`;
+    h += `<h3 class="titre-section">${tr('Catégories')}</h3><section class="carte"><ul class="liste">${S.cats.map((c) => `<li><div class="ligne">
+        <span class="nom">${esc(tr(c.nom))}<small>${tr(c.en_veille ? "En veille : pas d'équipe engagée" : 'Active')}</small></span>
+        ${isAdmin() ? `<button class="lien" data-act="veille" data-cat="${esc(c.id)}" data-val="${c.en_veille ? '' : '1'}">${tr(c.en_veille ? 'Réactiver' : 'Mettre en veille')}</button>` : ''}</div></li>`).join('')}</ul></section>`;
+    h += `<h3 class="titre-section">${tr('Membres')} (${S.comptes.length - attente.length})</h3>
+      <section class="carte"><input type="search" placeholder="${tr('Rechercher un nom ou un email')}" data-input="bureau-filtre" value="${esc(S.bureauFiltre)}" aria-label="${tr('Rechercher')}">
       <ul class="liste" id="liste-comptes">${listeComptesHtml()}</ul></section>`;
-    return { titre: 'Bureau', html: h };
+    return { titre: tr('Bureau'), html: h };
   }
 
   /* ---------- Idées et problèmes (bulle 💡) ---------- */
@@ -1826,38 +1826,39 @@
   }
 
   function vueRetours() {
-    if (!isAdmin()) return { titre: 'Idées et problèmes', html: '<div class="vide">Réservé aux administrateurs.</div>' };
-    if (!S.retours) { chargerRetours(); return { titre: 'Idées et problèmes', html: '<div class="vide">Chargement…</div>' }; }
+    if (!isAdmin()) return { titre: tr('Idées et problèmes'), html: `<div class="vide">${tr('Réservé aux administrateurs.')}</div>` };
+    if (!S.retours) { chargerRetours(); return { titre: tr('Idées et problèmes'), html: `<div class="vide">${tr('Chargement…')}</div>` }; }
     const traites = S.retoursVue === 'traites';
     const liste = S.retours.filter((x) => !!x.traite === traites);
     const nA = S.retours.filter((x) => !x.traite).length;
-    let h = `<div class="segment"><button class="${traites ? '' : 'on'}" data-act="retours-vue" data-vue="a-traiter">À traiter (${nA})</button><button class="${traites ? 'on' : ''}" data-act="retours-vue" data-vue="traites">Traités (${S.retours.length - nA})</button></div>`;
-    h += '<p class="discret">Envoyés par les membres avec la bulle 💡. Seuls les administrateurs les voient.</p>';
+    let h = `<div class="segment"><button class="${traites ? '' : 'on'}" data-act="retours-vue" data-vue="a-traiter">${tr('À traiter')} (${nA})</button><button class="${traites ? 'on' : ''}" data-act="retours-vue" data-vue="traites">${tr('Traités')} (${S.retours.length - nA})</button></div>`;
+    h += `<p class="discret">${tr('Envoyés par les membres avec la bulle 💡. Seuls les administrateurs les voient.')}</p>`;
     h += liste.map((x) => `<section class="carte retour-carte ${x.type}">
-        <div class="retour-tete"><span class="badge ${x.type === 'probleme' ? 'dom' : 'gris'}">${x.type === 'probleme' ? 'Problème' : 'Idée'}</span>
-        <span class="discret">${x.user_id ? `<a href="#/compte/${x.user_id}">${esc(nomDe(x.user_id))}</a>` : 'Ancien membre'} · ${esc(fDateHeure.format(new Date(x.cree_le)))}${x.page ? ` · écran «&nbsp;${esc(x.page)}&nbsp;»` : ''}</span></div>
+        <div class="retour-tete"><span class="badge ${x.type === 'probleme' ? 'dom' : 'gris'}">${tr(x.type === 'probleme' ? 'Problème' : 'Idée')}</span>
+        <span class="discret">${x.user_id ? `<a href="#/compte/${x.user_id}">${esc(nomDe(x.user_id))}</a>` : tr('Ancien membre')} · ${esc(fDateHeure.format(new Date(x.cree_le)))}${x.page ? ` · ${tr('écran «&nbsp;{e}&nbsp;»', { e: esc(x.page) })}` : ''}</span></div>
         <p class="retour-texte">${linkify(esc(x.texte))}</p>
-        <div class="boutons"><button class="btn petit${traites ? ' sec' : ''}" data-act="retour-traite" data-id="${x.id}" data-val="${traites ? '' : '1'}">${traites ? 'Remettre à traiter' : 'Marquer comme traité'}</button>
-        <button class="btn petit danger" data-act="retour-suppr" data-id="${x.id}">Supprimer</button></div></section>`).join('')
-      || `<div class="vide">${traites ? 'Aucun message traité.' : 'Rien à traiter pour le moment.'}</div>`;
-    return { titre: 'Idées et problèmes', html: h };
+        <div class="boutons"><button class="btn petit${traites ? ' sec' : ''}" data-act="retour-traite" data-id="${x.id}" data-val="${traites ? '' : '1'}">${tr(traites ? 'Remettre à traiter' : 'Marquer comme traité')}</button>
+        <button class="btn petit danger" data-act="retour-suppr" data-id="${x.id}">${tr('Supprimer')}</button></div></section>`).join('')
+      || `<div class="vide">${tr(traites ? 'Aucun message traité.' : 'Rien à traiter pour le moment.')}</div>`;
+    return { titre: tr('Idées et problèmes'), html: h };
   }
 
   function listeComptesHtml() {
     const f = S.bureauFiltre.trim().toLowerCase();
     const liste = (S.comptes || []).filter((c) => c.statut !== 'en_attente' && (!f || `${c.prenom} ${c.nom} ${c.email}`.toLowerCase().includes(f)));
     return liste.map((c) => {
-      const role = c.role === 'admin' ? 'Admin' : c.role === 'dirigeant' ? 'Dirigeant' : '';
-      const infos = rolesTexte(c.id).replace(/^(Administrateur|Dirigeant)( · )?/, '');
-      return `<li><a href="#/compte/${c.id}"><span class="nom">${esc(nomComplet(c))}${c.statut === 'refuse' ? ' <span class="badge gris">refusé</span>' : ''}<small>${esc(infos || c.email)}</small></span>${role ? `<span class="tag">${role}</span>` : ''}</a></li>`;
-    }).join('') || '<li><div class="ligne discret">Aucun membre trouvé.</div></li>';
+      const role = c.role === 'admin' ? tr('Admin') : c.role === 'dirigeant' ? tr('Dirigeant') : '';
+      const tete = c.role === 'admin' ? tr('Administrateur') : c.role === 'dirigeant' ? tr('Dirigeant') : '';
+      const infos = tete && rolesTexte(c.id).startsWith(tete) ? rolesTexte(c.id).slice(tete.length).replace(/^ · /, '') : rolesTexte(c.id);
+      return `<li><a href="#/compte/${c.id}"><span class="nom">${esc(nomComplet(c))}${c.statut === 'refuse' ? ` <span class="badge gris">${tr('refusé')}</span>` : ''}<small>${esc(infos || c.email)}</small></span>${role ? `<span class="tag">${role}</span>` : ''}</a></li>`;
+    }).join('') || `<li><div class="ligne discret">${tr('Aucun membre trouvé.')}</div></li>`;
   }
 
   function vueCompte(r) {
-    if (!isDir()) return { titre: 'Membre', html: '<div class="vide">Réservé aux dirigeants.</div>' };
-    if (!S.comptes) { chargerComptes(false); return { titre: 'Membre', html: '<div class="vide">Chargement…</div>' }; }
+    if (!isDir()) return { titre: tr('Membre'), html: `<div class="vide">${tr('Réservé aux dirigeants.')}</div>` };
+    if (!S.comptes) { chargerComptes(false); return { titre: tr('Membre'), html: `<div class="vide">${tr('Chargement…')}</div>` }; }
     const c = S.comptes.find((x) => x.id === r.a);
-    if (!c) return { titre: 'Membre', html: '<div class="vide">Compte introuvable.</div>' };
+    if (!c) return { titre: tr('Membre'), html: `<div class="vide">${tr('Compte introuvable.')}</div>` };
     const adh = adhDe(c.id);
     const a = (cat, f) => adh.some((x) => x.categorie === cat && x.fonction === f);
     const moi = c.id === S.me.id;
@@ -1865,43 +1866,43 @@
     const gereRole = !moi && isAdmin();
     const roles = rolesTexte(c.id);
     let h = `<section class="carte"><h3>${esc(nomComplet(c))}</h3><p>${esc(c.email)}${S.coord.get(c.id) ? `<br>${telLien(c.id)}` : ''}</p>
-      ${c.demande ? `<blockquote>${esc(c.demande)}</blockquote>` : ''}<p class="discret">Inscrit le ${esc(fDate.format(new Date(c.cree_le)))}</p>
-      <p class="roles-resume"><b>Rôles :</b> ${roles ? roles.split(' · ').map((x) => `<span class="tag">${esc(x)}</span>`).join(' ') : '<span class="discret">aucun pour l\'instant</span>'}</p></section>
+      ${c.demande ? `<blockquote>${esc(c.demande)}</blockquote>` : ''}<p class="discret">${tr('Inscrit le {d}', { d: esc(fDate.format(new Date(c.cree_le))) })}</p>
+      <p class="roles-resume"><b>${tr('Rôles :')}</b> ${roles ? roles.split(' · ').map((x) => `<span class="tag">${esc(x)}</span>`).join(' ') : `<span class="discret">${tr("aucun pour l'instant")}</span>`}</p></section>
       <form class="carte" data-form="compte" data-id="${c.id}">
-      <h3>Accès à l'appli</h3>
-      <div class="deux"><label class="champ"><span>Statut du compte</span><select name="statut"${gereStatut ? '' : ' disabled'}>${opt('valide', 'Validé', c.statut)}${opt('en_attente', 'En attente', c.statut)}${opt('refuse', 'Refusé', c.statut)}</select></label>
-      <label class="champ"><span>Dirigeant</span><select name="role"${gereRole ? '' : ' disabled'}>${opt('membre', 'Non', c.role)}${opt('dirigeant', 'Oui', c.role)}${opt('admin', 'Oui, administrateur', c.role)}</select></label></div>
-      <p class="discret">Un dirigeant gère les comptes, les équipes et l'agenda de toutes les catégories et a la discussion Bureau ; il n'entre dans la discussion d'une catégorie que s'il en est membre. Un administrateur peut en plus nommer les dirigeants et lit les idées et problèmes.${isAdmin() ? '' : ' Seul un administrateur peut changer ce choix.'}</p>
-      <label class="coche"><input type="checkbox" name="communication"${(S.profils.get(c.id) || {}).communication ? ' checked' : ''}> <span>Droit communication : accès à la discussion Communication, où l'on prépare les posts Facebook et Instagram et les affiches, et lecture des discussions de toutes les catégories pour y prendre des infos.</span></label>
-      <h3>Rôles dans les équipes</h3>
-      <p class="discret">Cochez tout ce qui s'applique : une même personne peut être à la fois joueur, parent et coach, dans plusieurs catégories, et dirigeant en plus.</p>
-      <div class="champ"><table class="grille"><thead><tr><th></th><th>Joueur</th><th>Parent</th><th>Coach</th></tr></thead><tbody>
-      ${S.cats.map((cat) => `<tr><th>${esc(cat.nom)}</th>${['joueur', 'parent', 'coach'].map((f) => (f === 'joueur' && petits(cat.id) && !a(cat.id, f) ? '<td></td>' : `<td><input type="checkbox" name="adh" value="${esc(`${cat.id}|${f}`)}"${a(cat.id, f) ? ' checked' : ''} aria-label="${esc(`${f} ${cat.nom}`)}"></td>`)).join('')}</tr>`).join('')}
+      <h3>${tr("Accès à l'appli")}</h3>
+      <div class="deux"><label class="champ"><span>${tr('Statut du compte')}</span><select name="statut"${gereStatut ? '' : ' disabled'}>${opt('valide', tr('Validé'), c.statut)}${opt('en_attente', tr('En attente'), c.statut)}${opt('refuse', tr('Refusé'), c.statut)}</select></label>
+      <label class="champ"><span>${tr('Dirigeant')}</span><select name="role"${gereRole ? '' : ' disabled'}>${opt('membre', tr('Non'), c.role)}${opt('dirigeant', tr('Oui'), c.role)}${opt('admin', tr('Oui, administrateur'), c.role)}</select></label></div>
+      <p class="discret">${tr("Un dirigeant gère les comptes, les équipes et l'agenda de toutes les catégories et a la discussion Bureau ; il n'entre dans la discussion d'une catégorie que s'il en est membre. Un administrateur peut en plus nommer les dirigeants et lit les idées et problèmes.")}${isAdmin() ? '' : tr(' Seul un administrateur peut changer ce choix.')}</p>
+      <label class="coche"><input type="checkbox" name="communication"${(S.profils.get(c.id) || {}).communication ? ' checked' : ''}> <span>${tr("Droit communication : accès à la discussion Communication, où l'on prépare les posts Facebook et Instagram et les affiches, et lecture des discussions de toutes les catégories pour y prendre des infos.")}</span></label>
+      <h3>${tr('Rôles dans les équipes')}</h3>
+      <p class="discret">${tr("Cochez tout ce qui s'applique : une même personne peut être à la fois joueur, parent et coach, dans plusieurs catégories, et dirigeant en plus.")}</p>
+      <div class="champ"><table class="grille"><thead><tr><th></th><th>${tr('Joueur')}</th><th>${tr('Parent')}</th><th>${tr('Coach')}</th></tr></thead><tbody>
+      ${S.cats.map((cat) => `<tr><th>${esc(tr(cat.nom))}</th>${['joueur', 'parent', 'coach'].map((f) => (f === 'joueur' && petits(cat.id) && !a(cat.id, f) ? '<td></td>' : `<td><input type="checkbox" name="adh" value="${esc(`${cat.id}|${f}`)}"${a(cat.id, f) ? ' checked' : ''} aria-label="${esc(`${tr(cap(f))} ${tr(cat.nom)}`)}"></td>`)).join('')}</tr>`).join('')}
       </tbody></table></div>
-      <p class="discret">Joueur : une fiche joueur est créée s'il n'en a pas. Parent : liez ensuite ses enfants ci-dessous.</p>
-      <button class="btn plein">Enregistrer</button></form>`;
+      <p class="discret">${tr("Joueur : une fiche joueur est créée s'il n'en a pas. Parent : liez ensuite ses enfants ci-dessous.")}</p>
+      <button class="btn plein">${tr('Enregistrer')}</button></form>`;
     const catsParent = adh.filter((x) => x.fonction === 'parent').map((x) => x.categorie);
     if (catsParent.length) {
       const liens = S.resp.filter((x) => x.user_id === c.id);
       const dispo = S.joueurs.filter((j) => catsParent.includes(j.categorie) && !liens.some((x) => x.joueur_id === j.id)).sort(byNomP);
-      h += `<section class="carte"><h3>Ses enfants</h3><ul class="liste">${liens.map((x) => { const j = parId(S.joueurs, x.joueur_id); return j ? `<li><div class="ligne"><span class="nom">${esc(nomJoueur(j))} <span class="discret">${esc(catNom(j.categorie))}</span></span><button class="lien" data-act="delier" data-joueur="${j.id}" data-user="${c.id}">retirer</button></div></li>` : ''; }).join('') || '<li><div class="ligne discret">Aucun enfant lié.</div></li>'}</ul>
-        <div class="ajout"><select aria-label="Enfant"><option value="">Choisir un joueur…</option>${dispo.map((j) => opt(j.id, `${nomJoueur(j)} (${catNom(j.categorie)})`, '')).join('')}</select>
-        <button class="btn sec" data-act="lier-enfant" data-user="${c.id}">Lier</button></div>
-        ${dispo.length ? '' : '<p class="discret">L\'enfant n\'est pas dans la liste ? Le coach doit d\'abord l\'ajouter dans Équipes.</p>'}</section>`;
+      h += `<section class="carte"><h3>${tr('Ses enfants')}</h3><ul class="liste">${liens.map((x) => { const j = parId(S.joueurs, x.joueur_id); return j ? `<li><div class="ligne"><span class="nom">${esc(nomJoueur(j))} <span class="discret">${esc(catNom(j.categorie))}</span></span><button class="lien" data-act="delier" data-joueur="${j.id}" data-user="${c.id}">${tr('retirer')}</button></div></li>` : ''; }).join('') || `<li><div class="ligne discret">${tr('Aucun enfant lié.')}</div></li>`}</ul>
+        <div class="ajout"><select aria-label="${tr('Enfant')}"><option value="">${tr('Choisir un joueur…')}</option>${dispo.map((j) => opt(j.id, `${nomJoueur(j)} (${catNom(j.categorie)})`, '')).join('')}</select>
+        <button class="btn sec" data-act="lier-enfant" data-user="${c.id}">${tr('Lier')}</button></div>
+        ${dispo.length ? '' : `<p class="discret">${tr("L'enfant n'est pas dans la liste ? Le coach doit d'abord l'ajouter dans Équipes.")}</p>`}</section>`;
     }
     return { titre: nomComplet(c), html: h };
   }
 
   /* ---------- Import du calendrier FFF ---------- */
   function vueImport() {
-    if (!isDir()) return { titre: 'Calendrier FFF', html: '<div class="vide">Réservé aux dirigeants.</div>' };
+    if (!isDir()) return { titre: tr('Calendrier FFF'), html: `<div class="vide">${tr('Réservé aux dirigeants.')}</div>` };
     return {
-      titre: 'Calendrier FFF',
-      html: `<section class="carte"><h3>Mettre à jour le calendrier</h3>
-        <p>Choisissez le fichier CSV du calendrier FFF, avec les colonnes :</p>
+      titre: tr('Calendrier FFF'),
+      html: `<section class="carte"><h3>${tr('Mettre à jour le calendrier')}</h3>
+        <p>${tr('Choisissez le fichier CSV du calendrier FFF, avec les colonnes :')}</p>
         <p class="cols">date;heure;equipe;type;terrain;adversaire;competition;lieu;arbitre_designe;buts_scsp;buts_adv;fff</p>
-        <p class="discret">Les nouveaux matchs sont ajoutés. Les matchs connus sont mis à jour sans effacer ce que le club a saisi (rendez-vous, infos, adresse ou score déjà entrés).</p>
-        <input type="file" accept=".csv,text/csv,text/plain" data-change="import-fichier" aria-label="Fichier CSV">
+        <p class="discret">${tr('Les nouveaux matchs sont ajoutés. Les matchs connus sont mis à jour sans effacer ce que le club a saisi (rendez-vous, infos, adresse ou score déjà entrés).')}</p>
+        <input type="file" accept=".csv,text/csv,text/plain" data-change="import-fichier" aria-label="${tr('Fichier CSV')}">
         <div id="import-apercu" class="apercu-import"></div></section>`,
     };
   }
@@ -1937,17 +1938,17 @@
 
   function preparerImport(texte) {
     const rows = lireCSV(texte);
-    if (!rows.length) throw new Error('Fichier vide.');
+    if (!rows.length) throw new Error(tr('Fichier vide.'));
     const tete = rows[0].map((x) => x.trim().toLowerCase());
     const col = (n) => tete.indexOf(n);
-    for (const n of ['date', 'heure', 'equipe', 'type', 'terrain', 'adversaire']) if (col(n) < 0) throw new Error(`Colonne « ${n} » absente : ce n'est pas le bon fichier.`);
+    for (const n of ['date', 'heure', 'equipe', 'type', 'terrain', 'adversaire']) if (col(n) < 0) throw new Error(tr("Colonne « {n} » absente : ce n'est pas le bon fichier.", { n }));
     const plan = { nouveaux: [], maj: [], inchanges: 0, erreurs: [] };
     rows.slice(1).forEach((r, i) => {
       const v = (n) => (col(n) >= 0 ? String(r[col(n)] || '').trim() : '');
       const jour = v('date');
       const equipe = v('equipe');
       const type = ['Match', 'Plateau', 'Tournoi', 'Événement'].includes(v('type')) ? v('type') : 'Match';
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(jour) || !equipe) { plan.erreurs.push(`Ligne ${i + 2} ignorée`); return; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(jour) || !equipe) { plan.erreurs.push(tr('Ligne {n} ignorée', { n: i + 2 })); return; }
       const fff = v('fff') || `${type === 'Match' ? 'match' : 'plateau'}:${jour}:${equipe}`;
       const domicile = /^dom/i.test(v('terrain'));
       const complet = {
@@ -1980,10 +1981,13 @@
     const box = document.getElementById('import-apercu');
     if (!box || !p) return;
     const libelles = { jour: 'date', heure: 'heure', lieu: 'lieu', buts_pour: 'score', buts_contre: 'score', arbitre_designe: 'arbitre', adversaire: 'adversaire', competition: 'compétition', domicile: 'terrain', type: 'type', categorie: 'catégorie', equipe: 'équipe' };
-    box.innerHTML = `<p><b>${p.nouveaux.length} nouveau${p.nouveaux.length > 1 ? 'x' : ''} rendez-vous</b>, <b>${p.maj.length} mise${p.maj.length > 1 ? 's' : ''} à jour</b>, ${p.inchanges} inchangé${p.inchanges > 1 ? 's' : ''}.</p>
-      ${p.maj.length ? `<ul>${p.maj.slice(0, 30).map((x) => `<li>${esc(x.nom)} : ${esc([...new Set(Object.keys(x.patch).map((k) => libelles[k] || k))].join(', '))}</li>`).join('')}</ul>` : ''}
+    const resume = anglais()
+      ? `<b>${pluriel(p.nouveaux.length, 'new fixture')}</b>, <b>${pluriel(p.maj.length, 'update')}</b>, ${p.inchanges} unchanged`
+      : `<b>${p.nouveaux.length} nouveau${p.nouveaux.length > 1 ? 'x' : ''} rendez-vous</b>, <b>${p.maj.length} mise${p.maj.length > 1 ? 's' : ''} à jour</b>, ${p.inchanges} inchangé${p.inchanges > 1 ? 's' : ''}`;
+    box.innerHTML = `<p>${resume}.</p>
+      ${p.maj.length ? `<ul>${p.maj.slice(0, 30).map((x) => `<li>${esc(x.nom)} : ${esc([...new Set(Object.keys(x.patch).map((k) => tr(libelles[k] || k)))].join(', '))}</li>`).join('')}</ul>` : ''}
       ${p.erreurs.length ? `<p class="discret">${esc(p.erreurs.join(' · '))}</p>` : ''}
-      ${p.nouveaux.length || p.maj.length ? '<button class="btn plein" data-act="import-go">Importer</button>' : '<p class="discret">Rien à changer : le calendrier est déjà à jour.</p>'}`;
+      ${p.nouveaux.length || p.maj.length ? `<button class="btn plein" data-act="import-go">${tr('Importer')}</button>` : `<p class="discret">${tr('Rien à changer : le calendrier est déjà à jour.')}</p>`}`;
   }
 
   /* ---------- Profil ---------- */
@@ -2127,7 +2131,7 @@
       const veille = el.dataset.val === '1';
       await q(sb.from('categories').update({ en_veille: veille }).eq('id', el.dataset.cat).select('id').single());
       await reload('cats');
-      toast(veille ? `${catNom(el.dataset.cat)} mise en veille` : `${catNom(el.dataset.cat)} réactivée`);
+      toast(tr(veille ? '{c} mise en veille' : '{c} réactivée', { c: catNom(el.dataset.cat) }));
       rendu();
     }),
     inscrire: (el) => run(el, async () => {
@@ -2283,7 +2287,7 @@
       const travail = async () => { while (maj.length) { const x = maj.shift(); await q(sb.from('matchs').update({ ...x.patch, maj_le: new Date().toISOString() }).eq('id', x.id)); } };
       await Promise.all([travail(), travail(), travail(), travail()]);
       await reload('matchs');
-      toast(`Calendrier mis à jour : ${p.nouveaux.length} ajout(s), ${p.maj.length} mise(s) à jour`);
+      toast(tr('Calendrier mis à jour : {a} ajout(s), {m} mise(s) à jour', { a: p.nouveaux.length, m: p.maj.length }));
       S.importPlan = null;
       location.hash = '#/calendrier';
     }),
