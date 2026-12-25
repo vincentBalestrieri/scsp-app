@@ -195,6 +195,17 @@
     if (error) throw error;
     return data;
   }
+  // Profils : si la base n'a pas encore la colonne pause_droits (schema.sql pas encore relancé),
+  // on les lit sans elle : l'appli marche, le mode membre attend la mise à jour de la base.
+  async function lireProfils(filtre) {
+    const avec = (cols) => filtre(sb.from('profils').select(cols));
+    try {
+      return await q(avec('id,prenom,nom,role,statut,communication,pause_droits'));
+    } catch (e) {
+      if (!/pause_droits/.test(String(e && (e.message || e)))) throw e;
+      return q(avec('id,prenom,nom,role,statut,communication'));
+    }
+  }
 
   async function run(el, fn) {
     if (el && el.dataset && el.dataset.occupe) return;
@@ -412,7 +423,7 @@
   const LOAD = {
     cats: async () => { S.cats = await q(sb.from('categories').select('id,nom,ordre,en_veille').order('ordre')); },
     profils: async () => {
-      const rows = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication,pause_droits'));
+      const rows = await lireProfils((r) => r);
       S.profils = new Map(rows.map((p) => [p.id, p]));
       if (S.me && S.profils.get(S.me.id)) S.me = S.profils.get(S.me.id);
     },
@@ -652,7 +663,7 @@
     S.started = true;
     root.innerHTML = `<div class="splash"><img src="icons/logo.png" alt=""><p>${tr('Connexion…')}</p></div>`;
     try {
-      const me = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication,pause_droits').eq('id', S.session.user.id).maybeSingle());
+      const me = await lireProfils((r) => r.eq('id', S.session.user.id).maybeSingle());
       if (!me) throw new Error("Votre profil n'a pas été trouvé. Déconnectez-vous puis réessayez.");
       S.me = me;
       if (me.statut !== 'valide') { afficherAttente(); return; }
@@ -752,7 +763,7 @@
 
   async function verifierStatut(manuel) {
     try {
-      const me = await q(sb.from('profils').select('id,prenom,nom,role,statut,communication,pause_droits').eq('id', S.session.user.id).maybeSingle());
+      const me = await lireProfils((r) => r.eq('id', S.session.user.id).maybeSingle());
       if (me && me.statut === 'valide') {
         clearInterval(S.pollTimer);
         S.started = false;
