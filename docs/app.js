@@ -798,7 +798,8 @@
     profil: { onglet: '', retour: '#/accueil', vue: vueProfil, form: true },
     idee: { onglet: '', retour: '#/accueil', vue: vueIdee, form: true },
     annonces: { onglet: '', retour: '#/profil', vue: vueAnnonces },
-    annonce: { onglet: 'bureau', retour: '#/annonces', vue: vueFormAnnonce, form: true },
+    'gestion-annonces': { onglet: 'bureau', retour: '#/bureau', vue: vueGestionAnnonces },
+    annonce: { onglet: 'bureau', retour: '#/gestion-annonces', vue: vueFormAnnonce, form: true },
     retours: { onglet: 'bureau', retour: '#/bureau', vue: vueRetours },
   };
 
@@ -1798,7 +1799,7 @@
     }
     if (isAdmin()) {
       const n = annoncesEnCours().length;
-      h += `<a class="carte retours-lien" href="#/annonces"><span class="ri ri-annonce">${IC.annonce}</span><span class="nom"><b>${tr("Annonces à l'ouverture")}</b><small>${n ? tr('{n} en cours', { n: pluriel(n, 'annonce') }) : tr('Aucune en cours')}</small></span></a>`;
+      h += `<a class="carte retours-lien" href="#/gestion-annonces"><span class="ri ri-annonce">${IC.annonce}</span><span class="nom"><b>${tr("Annonces à l'ouverture")}</b><small>${n ? tr('{n} en cours', { n: pluriel(n, 'annonce') }) : tr('Aucune en cours')}</small></span></a>`;
     }
     if (attente.length) {
       h += `<h3 class="titre-section">${tr('Comptes à valider')} (${attente.length})</h3>`;
@@ -1873,21 +1874,27 @@
     box.remove();
   }
 
+  // Lecture des annonces en cours, pour tous (depuis le profil). La gestion se fait seulement depuis le Bureau (Vince, 25/12).
   function vueAnnonces() {
-    const admin = isAdmin();
-    const liste = admin ? S.annonces : annoncesEnCours();
-    let h = admin ? `<section class="carte"><p class="discret">${tr("Une annonce s'affiche une fois à chaque membre, quand il ouvre l'appli : une info importante, ou les nouveautés de l'appli. Seuls les administrateurs les écrivent.")}</p>
-      <a class="btn" href="#/annonce">${tr('Nouvelle annonce')}</a></section>` : '';
-    h += liste.map((a) => {
+    const h = annoncesEnCours().map((a) => `<section class="carte annonce-carte">${annonceHtml(a)}</section>`).join('')
+      || `<div class="vide">${tr('Aucune annonce pour le moment.')}</div>`;
+    return { titre: tr('Annonces'), html: h };
+  }
+
+  function vueGestionAnnonces() {
+    if (!isAdmin()) return { titre: tr("Annonces à l'ouverture"), html: `<div class="vide">${tr('Réservé aux administrateurs.')}</div>` };
+    let h = `<section class="carte"><p class="discret">${tr("Une annonce s'affiche une fois à chaque membre, quand il ouvre l'appli : une info importante, ou les nouveautés de l'appli. Seuls les administrateurs les écrivent.")}</p>
+      <a class="btn" href="#/annonce">${tr('Nouvelle annonce')}</a></section>`;
+    h += S.annonces.map((a) => {
       const etat = !a.active ? tr('Arrêtée') : !enCours(a) ? tr('Terminée') : a.jusqu_au ? tr("En cours jusqu'au {d}", { d: esc(fDate.format(new Date(`${a.jusqu_au}T12:00:00`))) }) : tr('En cours');
       return `<section class="carte annonce-carte${enCours(a) ? '' : ' finie'}">${annonceHtml(a)}
-        ${admin ? `<p class="discret annonce-etat">${etat}</p><div class="boutons">
+        <p class="discret annonce-etat">${etat}</p><div class="boutons">
           <button type="button" class="btn petit sec" data-act="annonce-apercu" data-id="${a.id}">${tr('Aperçu')}</button>
           <a class="btn petit sec" href="#/annonce/${a.id}">${tr('Modifier')}</a>
           <button type="button" class="btn petit sec" data-act="annonce-active" data-id="${a.id}" data-val="${a.active ? '' : '1'}">${tr(a.active ? 'Arrêter' : 'Remettre')}</button>
-          <button type="button" class="btn petit danger" data-act="annonce-suppr" data-id="${a.id}">${tr('Supprimer')}</button></div>` : ''}</section>`;
+          <button type="button" class="btn petit danger" data-act="annonce-suppr" data-id="${a.id}">${tr('Supprimer')}</button></div></section>`;
     }).join('') || `<div class="vide">${tr('Aucune annonce pour le moment.')}</div>`;
-    return { titre: tr('Annonces'), html: h };
+    return { titre: tr("Annonces à l'ouverture"), html: h };
   }
 
   function vueFormAnnonce(r) {
@@ -2126,8 +2133,8 @@
       <p class="discret petit-aide" id="aide-tel">${tr('Visible des dirigeants et des coachs de vos catégories. Si vous êtes coach, les joueurs et les parents de vos équipes le voient aussi.')}</p>
       <button class="btn sec">${tr('Enregistrer')}</button></form>`;
     const nAnn = annoncesEnCours().length;
-    if (nAnn || isAdmin()) {
-      h += `<a class="carte retours-lien" href="#/annonces"><span class="ri ri-annonce">${IC.annonce}</span><span class="nom"><b>${tr('Annonces')}</b><small>${nAnn ? tr('Infos importantes et nouveautés de l\'appli ({n})', { n: nAnn }) : tr('Aucune en cours')}</small></span></a>`;
+    if (nAnn) {
+      h += `<a class="carte retours-lien" href="#/annonces"><span class="ri ri-annonce">${IC.annonce}</span><span class="nom"><b>${tr('Annonces')}</b><small>${tr('Infos importantes et nouveautés de l\'appli ({n})', { n: nAnn })}</small></span></a>`;
     }
     const autonome = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
     if (!autonome) {
@@ -2479,7 +2486,7 @@
         }
         await reload('annonces');
         toast(f.dataset.id ? 'Annonce enregistrée' : 'Annonce publiée : chacun la verra en ouvrant l\'appli');
-        location.hash = '#/annonces';
+        location.hash = '#/gestion-annonces';
       });
     },
     idee: (f) => {
