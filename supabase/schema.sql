@@ -247,6 +247,65 @@ create table if not exists public.effacements (
   primary key (user_id, fil)
 );
 
+-- Mentions et notifications sur le téléphone (Vince, 26/12 : « @ une personne et qu'elle reçoive une notification,
+-- ou quand un message est envoyé dans un groupe dont elle fait partie »).
+-- Les personnes citées avec @ dans un message (l'appli les retrouve dans le texte au moment de l'envoi).
+alter table public.messages add column if not exists mentions uuid[] not null default '{}';
+alter table public.messages drop constraint if exists messages_mentions;
+alter table public.messages add constraint messages_mentions check (cardinality(mentions) <= 20);
+
+-- Téléphones (et navigateurs) qui ont accepté les notifications : l'adresse que le service de notifications
+-- du téléphone (Apple, Google, Mozilla, Microsoft) a donnée, et les clés pour chiffrer ce qu'on lui envoie.
+-- Effacée quand la personne coupe les notifications de ce téléphone ou s'y déconnecte.
+create table if not exists public.push_abonnements (
+  endpoint text primary key,
+  user_id uuid not null default auth.uid () references public.profils (id) on delete cascade,
+  p256dh text not null,
+  auth text not null,
+  langue text not null default 'fr',
+  cree_le timestamptz not null default now(),
+  constraint push_endpoint check (char_length(endpoint) <= 1000 and endpoint ~
+    '^https://(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)/'),
+  constraint push_cles check (p256dh ~ '^[A-Za-z0-9_-]{86,88}={0,2}$' and auth ~ '^[A-Za-z0-9_-]{22,24}={0,2}$'),
+  constraint push_langue check (langue in ('fr', 'en'))
+);
+create index if not exists push_abonnements_user on public.push_abonnements (user_id);
+
+-- Ce que chacun veut recevoir (pas de ligne = tout) : les @, les messages privés, et chaque discussion du club
+-- ou de groupe, sauf celles qu'il a coupées (Vince, 26/12 : « faire pareil pour les discussions du club »).
+-- Une discussion coupée prévient quand même d'un @.
+create table if not exists public.notif_reglages (
+  user_id uuid primary key default auth.uid () references public.profils (id) on delete cascade,
+  mentions boolean not null default true,
+  prives boolean not null default true,
+  coupes text[] not null default '{}' check (cardinality(coupes) <= 200),
+  maj_le timestamptz not null default now()
+);
+
+-- Messages déjà annoncés : chacun ne l'est qu'une fois (l'appli de l'auteur demande l'envoi juste après l'avoir posté).
+create table if not exists public.notifs_faites (
+  message_id bigint primary key references public.messages (id) on delete cascade,
+  le timestamptz not null default now()
+);
+
+-- Notifications d'essai demandées depuis « Mon profil ».
+create table if not exists public.notif_essais (
+  id bigint generated always as identity primary key,
+  user_id uuid not null default auth.uid () references public.profils (id) on delete cascade,
+  endpoint text not null,
+  envoye boolean not null default false,
+  cree_le timestamptz not null default now()
+);
+
+-- Clés de l'appli pour les notifications (norme VAPID) : créées par la fonction « notifier » à son premier appel.
+-- Personne ne les saisit ni ne les lit dans l'appli : seule la fonction y accède.
+create table if not exists public.notif_cles (
+  id int primary key default 1 check (id = 1),
+  publique text not null,
+  privee jsonb not null,
+  cree_le timestamptz not null default now()
+);
+
 -- ---------- Accès de l'API ----------
 -- Donné explicitement : le projet n'ouvre pas les nouvelles tables à l'API automatiquement.
 -- Ce que chacun peut voir ou modifier est ensuite limité par les règles (RLS) plus bas.
@@ -638,6 +697,179 @@ end $$;
 revoke all on function public.supprimer_mon_compte () from public, anon;
 grant execute on function public.supprimer_mon_compte () to authenticated;
 
+-- ---------- Notifications sur le téléphone (Vince, 26/12) ----------
+-- L'appli envoie un message, puis demande à la fonction « notifier » (supabase/functions/notifier) de l'annoncer.
+-- La fonction appelle notifications_a_envoyer, qui décide qui prévenir, et envoie. Ces fonctions-là ne sont pas
+-- ouvertes à l'appli (voir plus bas) : seule la fonction « notifier », branchée directement sur la base, les appelle.
+
+-- Ce téléphone accepte les notifications : on garde son adresse pour le compte connecté (s'il servait à un autre
+-- compte avant, celui-ci n'y reçoit plus rien). 10 appareils au plus par personne : les plus anciens sont oubliés.
+create or replace function public.enregistrer_abonnement (p_endpoint text, p_p256dh text, p_auth text, p_langue text)
+returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.est_valide () then
+    raise exception 'Compte pas encore validé';
+  end if;
+  delete from public.push_abonnements where endpoint = p_endpoint;
+  insert into public.push_abonnements (endpoint, user_id, p256dh, auth, langue)
+    values (p_endpoint, auth.uid (), p_p256dh, p_auth, case when p_langue = 'en' then 'en' else 'fr' end);
+  delete from public.push_abonnements a
+   where a.user_id = auth.uid ()
+     and a.endpoint not in (select b.endpoint from public.push_abonnements b
+                             where b.user_id = auth.uid () order by b.cree_le desc limit 10);
+end $$;
+
+-- Notification d'essai sur ce téléphone (bouton du profil) : une toutes les 20 secondes au plus.
+create or replace function public.demander_essai (p_endpoint text)
+returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  n bigint;
+begin
+  if not exists (select 1 from public.push_abonnements where endpoint = p_endpoint and user_id = auth.uid ())
+     or not public.est_valide () then
+    raise exception 'Activez d''abord les notifications sur ce téléphone';
+  end if;
+  if exists (select 1 from public.notif_essais where user_id = auth.uid () and cree_le > now () - interval '20 seconds') then
+    raise exception 'Patientez quelques secondes avant un nouvel essai';
+  end if;
+  delete from public.notif_essais where cree_le < now () - interval '1 day';
+  insert into public.notif_essais (user_id, endpoint) values (auth.uid (), p_endpoint) returning id into n;
+  return n;
+end $$;
+
+-- Nom d'une discussion dans une notification, en français ou en anglais.
+create or replace function public.nom_fil_notif (f text, langue text) returns text
+language sql stable security definer set search_path = public as $$
+  select case
+    when f = 'general' then case langue when 'en' then 'General' else 'Général' end
+    when f = 'bureau' then case langue when 'en' then 'Committee' else 'Bureau' end
+    when f = 'communication' then case langue when 'en' then 'Media' else 'Communication' end
+    when f like 'groupe:%' then coalesce((select g.nom from public.groupes g where 'groupe:' || g.id = f), 'Groupe')
+    when f like 'prive:%' then case langue when 'en' then 'Private chat' else 'Discussion privée' end
+    else coalesce((select case when langue = 'en' and c.nom = 'Seniors féminines' then 'Women''s seniors'
+                               when langue = 'en' and c.nom = 'U15 féminines' then 'U15 girls'
+                               else c.nom end
+                     from public.categories c where c.id = f), f)
+  end;
+$$;
+
+-- Qui prévenir d'un nouveau message, et quoi lui dire (une ligne par téléphone) :
+--  * les personnes citées avec @, dans n'importe quelle discussion ;
+--  * l'autre personne d'une discussion privée ;
+--  * pour une discussion du club ou un groupe : ceux qui la lisent et ne l'ont pas coupée.
+-- Jamais l'auteur, jamais quelqu'un qui ne peut pas lire la discussion (mêmes règles que l'appli : on se met à sa place),
+-- et selon ses réglages. Un message n'est annoncé qu'une fois, et seulement dans les 10 minutes qui suivent son envoi.
+create or replace function public.notifications_a_envoyer (p_message bigint)
+returns table (endpoint text, p256dh text, auth text, langue text, titre text, texte text, fil text)
+language plpgsql security definer set search_path = public as $$
+#variable_conflict use_column
+declare
+  m public.messages;
+  n int;
+  nom_auteur text;
+  prenom_auteur text;
+  extrait text;
+  sep text;
+  r record;
+  a record;
+  avant_sub text := current_setting('request.jwt.claim.sub', true);
+  avant_claims text := current_setting('request.jwt.claims', true);
+begin
+  select * into m from public.messages where id = p_message;
+  if not found or m.cree_le < now () - interval '10 minutes' then
+    return;
+  end if;
+  insert into public.notifs_faites (message_id) values (p_message) on conflict do nothing;
+  get diagnostics n = row_count;
+  if n = 0 then
+    return;
+  end if;
+  delete from public.notifs_faites where le < now () - interval '2 days';
+
+  select coalesce(nullif(trim(coalesce(p.prenom, '') || ' ' || coalesce(p.nom, '')), ''), 'SCSP'),
+         coalesce(nullif(p.prenom, ''), nullif(p.nom, ''), 'SCSP')
+    into nom_auteur, prenom_auteur
+    from public.profils p where p.id = m.user_id;
+  extrait := case when m.texte = '' then '📷 Photo' else left(regexp_replace(m.texte, '\s+', ' ', 'g'), 180) end;
+
+  for r in
+    select distinct on (x.u) x.u, x.motif
+      from (select unnest(m.mentions) as u, 'mention'::text as motif, 1 as rang
+            union all
+            select v::uuid, 'prive', 0
+              from unnest(array[split_part(m.fil, ':', 2), split_part(m.fil, ':', 3)]) v
+             where m.fil ~ '^prive:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            union all
+            -- discussion du club ou groupe : tous ceux qui ont un téléphone abonné (qui la lit : vérifié plus bas)
+            select distinct pa.user_id, 'discussion', 2 from public.push_abonnements pa
+             where m.fil not like 'prive:%') x
+     where x.u <> m.user_id
+       and exists (select 1 from public.push_abonnements pa where pa.user_id = x.u)
+     order by x.u, x.rang
+  loop
+    if exists (select 1 from public.notif_reglages g
+                where g.user_id = r.u
+                  and (case r.motif when 'mention' then not g.mentions
+                                    when 'prive' then not g.prives
+                                    else m.fil = any (g.coupes) end)) then
+      continue;
+    end if;
+    -- À la place de cette personne : peut-elle lire la discussion ?
+    perform set_config('request.jwt.claim.sub', r.u::text, true);
+    perform set_config('request.jwt.claims', json_build_object('sub', r.u, 'role', 'authenticated')::text, true);
+    if not public.peut_lire_fil (m.fil) then
+      continue;
+    end if;
+    for a in select pa.endpoint, pa.p256dh, pa.auth, pa.langue from public.push_abonnements pa where pa.user_id = r.u loop
+      endpoint := a.endpoint;
+      p256dh := a.p256dh;
+      auth := a.auth;
+      langue := a.langue;
+      fil := m.fil;
+      sep := case a.langue when 'en' then ': ' else ' : ' end;
+      if r.motif = 'prive' then
+        titre := nom_auteur;
+        texte := extrait;
+      elsif r.motif = 'discussion' then
+        titre := public.nom_fil_notif (m.fil, a.langue);
+        texte := prenom_auteur || sep || extrait;
+      else
+        titre := nom_auteur || case a.langue when 'en' then ' mentioned you' else ' vous a mentionné' end;
+        texte := public.nom_fil_notif (m.fil, a.langue) || sep || extrait;
+      end if;
+      return next;
+    end loop;
+  end loop;
+  perform set_config('request.jwt.claim.sub', coalesce(avant_sub, ''), true);
+  perform set_config('request.jwt.claims', coalesce(avant_claims, ''), true);
+end $$;
+
+-- La notification d'essai demandée depuis un téléphone : envoyée une fois, à ce téléphone seulement.
+create or replace function public.essai_a_envoyer (p_essai bigint)
+returns table (endpoint text, p256dh text, auth text, langue text, titre text, texte text, fil text)
+language plpgsql security definer set search_path = public as $$
+#variable_conflict use_column
+declare
+  e public.notif_essais;
+begin
+  update public.notif_essais ne set envoye = true
+   where ne.id = p_essai and not ne.envoye and ne.cree_le > now () - interval '5 minutes'
+  returning ne.* into e;
+  if e.id is null then
+    return;
+  end if;
+  return query
+    select pa.endpoint, pa.p256dh, pa.auth, pa.langue,
+           case pa.langue when 'en' then 'Notifications are on' else 'Notifications activées' end,
+           case pa.langue when 'en' then 'New messages in your chats will show up here.'
+                else 'Les nouveaux messages de vos discussions s''afficheront ici.' end,
+           null::text
+      from public.push_abonnements pa
+     where pa.endpoint = e.endpoint and pa.user_id = e.user_id;
+end $$;
+
 -- ---------- Droits (Row Level Security) ----------
 
 alter table public.categories enable row level security;
@@ -659,6 +891,11 @@ alter table public.groupes enable row level security;
 alter table public.groupe_membres enable row level security;
 alter table public.blocages enable row level security;
 alter table public.effacements enable row level security;
+alter table public.push_abonnements enable row level security;
+alter table public.notif_reglages enable row level security;
+alter table public.notifs_faites enable row level security;
+alter table public.notif_essais enable row level security;
+alter table public.notif_cles enable row level security;
 
 -- Catégories
 drop policy if exists categories_lire on public.categories;
@@ -900,7 +1137,32 @@ create policy blocages_retirer on public.blocages for delete to authenticated
   using (user_id = auth.uid ());
 revoke update on public.blocages from anon, authenticated;
 
+-- Notifications : chacun voit et retire ses téléphones (l'ajout passe par enregistrer_abonnement), et gère ses réglages.
+-- Les messages déjà annoncés, les essais et les clés de l'appli ne sont pas ouverts à l'appli (seulement à la fonction « notifier »).
+drop policy if exists push_abonnements_lire on public.push_abonnements;
+create policy push_abonnements_lire on public.push_abonnements for select to authenticated
+  using (user_id = auth.uid ());
+drop policy if exists push_abonnements_retirer on public.push_abonnements;
+create policy push_abonnements_retirer on public.push_abonnements for delete to authenticated
+  using (user_id = auth.uid ());
+grant select, delete on public.push_abonnements to authenticated;
+revoke insert, update on public.push_abonnements from anon, authenticated;
+drop policy if exists notif_reglages_lire on public.notif_reglages;
+create policy notif_reglages_lire on public.notif_reglages for select to authenticated
+  using (user_id = auth.uid ());
+drop policy if exists notif_reglages_ajouter on public.notif_reglages;
+create policy notif_reglages_ajouter on public.notif_reglages for insert to authenticated
+  with check (user_id = auth.uid () and public.est_valide ());
+drop policy if exists notif_reglages_modifier on public.notif_reglages;
+create policy notif_reglages_modifier on public.notif_reglages for update to authenticated
+  using (user_id = auth.uid ()) with check (user_id = auth.uid ());
+grant select, insert, update on public.notif_reglages to authenticated;
+revoke all on public.notifs_faites, public.notif_essais, public.notif_cles from anon, authenticated;
+
 grant execute on all functions in schema public to authenticated;
+-- Réservées à la fonction « notifier » : qui prévenir, et quoi lui dire.
+revoke execute on function public.notifications_a_envoyer (bigint), public.essai_a_envoyer (bigint),
+  public.nom_fil_notif (text, text) from public, anon, authenticated;
 
 -- Rien pour les visiteurs non connectés.
 revoke all on all tables in schema public from anon;

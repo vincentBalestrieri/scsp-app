@@ -4,7 +4,9 @@ Application web (installable sur téléphone) du **Sporting Club Saint-Pourcinoi
 une seule appli pour les joueurs, les parents, les coachs et les dirigeants.
 
 - **Discussions** : un fil Général, un fil Bureau (dirigeants) et un fil par catégorie.
-  Un parent de U13 ne voit que Général et U13.
+  Un parent de U13 ne voit que Général et U13. Plus des groupes (créés par les administrateurs) et des messages privés.
+- **Mentions et notifications** : « @Prénom Nom » prévient la personne ; chaque téléphone peut recevoir une notification
+  pour les messages de ses discussions (réglable dans « Mon profil »).
 - **Calendrier** de toutes les équipes, importé de la FFF, avec résultats.
 - **Convocations** par catégorie : le coach convoque, les parents (ou le joueur) répondent Présent ou Absent.
 - **Bénévoles** : à domicile, buvette, arbitre de touche (foot à 11) et arbitre central si aucun arbitre n'est désigné ;
@@ -20,6 +22,7 @@ une seule appli pour les joueurs, les parents, les coachs et les dirigeants.
 | `supabase/schema.sql` | Tables, droits (Row Level Security), règles des bénévoles |
 | `supabase/calendrier.sql` | Calendrier FFF 2026-2027 (déc. 2026 à mai 2027) |
 | `supabase/classements.sql` | Classements FFF de chaque équipe, mis à jour avec le calendrier |
+| `supabase/functions/notifier/` | Fonction Supabase qui envoie les notifications (Web Push), et son test |
 
 ## Mise en place
 
@@ -32,6 +35,9 @@ une seule appli pour les joueurs, les parents, les coachs et les dirigeants.
 4. Renseigner `docs/config.js` avec l'URL du projet et la clé publishable.
 5. **GitHub Pages** : publier la branche `main`, dossier `/docs`.
 6. Le **premier compte créé devient administrateur** : le créer avant de partager le lien.
+7. **Notifications** : Edge Functions > « Deploy a new function » > Via Editor, nom `notifier`, coller
+   `supabase/functions/notifier/index.ts`, déployer, puis couper « Verify JWT » dans les réglages de la fonction.
+   Aucune clé à saisir : la fonction crée ses clés (VAPID) au premier appel et les garde dans la table `notif_cles`.
 
 ## Mettre à jour le calendrier
 

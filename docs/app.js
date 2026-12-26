@@ -3,7 +3,7 @@
    Données et droits : Supabase (voir supabase/schema.sql). Aucun framework. */
 'use strict';
 (function () {
-  const VERSION = '1.2.0';
+  const VERSION = '1.3.0';
   const CFG = window.SCSP_CONFIG || {};
   const STADE = 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE';
   const root = document.getElementById('app');
@@ -244,7 +244,8 @@
     session: null, me: null, started: false,
     cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [], entr: [], pres: [], classements: [], coord: new Map(), annonces: [],
     groupes: [], gm: [], bloques: new Set(), eff: {}, discSection: 'club', priveFiltre: '',
-    msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(),
+    msgs: {}, plus: {}, last: {}, unread: {}, cites: {}, vus: new Set(),
+    notifReg: { mentions: true, prives: true, coupes: [] }, notifEtat: 'inconnu',
     photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     comptes: null, bureauFiltre: '', importPlan: null, retours: null, retoursVue: 'a-traiter', ideeDepuis: '',
     cal: { mode: 'avenir', filtre: null, type: 'tout' }, eqCat: null,
@@ -309,6 +310,38 @@
   const sectionFil = (f) => (estGroupe(f) ? 'groupes' : estPrive(f) ? 'prives' : 'club');
   const peutEcrire = (f) => (estGroupe(f) ? filsGroupes().includes(f) : estPrive(f) ? peutEcrirePrive(f)
     : f === 'general' || (f === 'bureau' ? isDir() : f === 'communication' ? estComm() : catsMembre().includes(f)));
+
+  // Qui lit une discussion (mêmes règles que la base) : les personnes qu'on peut mentionner avec @.
+  function lecteursFil(f) {
+    const valides = comptesValides();
+    if (estPrive(f)) return valides.filter((p) => p.id === autreDuPrive(f));
+    if (estGroupe(f)) { const ids = new Set(membresGroupe(f.slice(7))); return valides.filter((p) => ids.has(p.id)); }
+    if (f === 'general') return valides;
+    if (f === 'bureau') return valides.filter((p) => (p.role === 'dirigeant' || p.role === 'admin') && !p.pause_droits);
+    if (f === 'communication') return valides.filter(aDroitComm);
+    const ids = new Set(S.adh.filter((a) => a.categorie === f).map((a) => a.user_id));
+    return valides.filter((p) => ids.has(p.id));
+  }
+  // Mentions (Vince, 26/12) : « @Prénom Nom » dans le texte d'un message. L'appli les retrouve à l'envoi
+  // parmi les lecteurs de la discussion ; la personne mentionnée reçoit une notification.
+  const escRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const motSuivant = '(?![\\p{L}\\p{N}])';
+  function mentionsDans(texte, fil) {
+    if (!texte.includes('@') || estPrive(fil)) return [];
+    return lecteursFil(fil).filter((p) => p.id !== S.me.id && new RegExp(`@${escRe(nomComplet(p))}${motSuivant}`, 'u').test(texte))
+      .map((p) => p.id).slice(0, 20);
+  }
+  const citeMoi = (m) => !!S.me && (m.mentions || []).includes(S.me.id) && m.user_id !== S.me.id;
+  // Texte d'un message, avec les liens et les mentions mises en valeur (la mienne un peu plus).
+  function texteMessage(m) {
+    let h = linkify(esc(m.texte));
+    const noms = [...new Set((m.mentions || []).filter((id) => S.profils.has(id)))]
+      .map((id) => ({ id, t: esc(`@${nomDe(id)}`) })).sort((a, b) => b.t.length - a.t.length);
+    if (!noms.length) return h;
+    const re = new RegExp(`(${noms.map((n) => escRe(n.t)).join('|')})${motSuivant}`, 'gu');
+    h = h.replace(re, (x) => `<span class="mention${(noms.find((n) => n.t === x) || {}).id === S.me.id ? ' moi' : ''}">${x}</span>`);
+    return h;
+  }
 
   const catNomFr = (id) => (S.cats.find((c) => c.id === id) || {}).nom || id || ''; // pour les messages postés
   const catNom = (id) => tr(catNomFr(id));
@@ -488,6 +521,13 @@
     eff: async () => {
       try { S.eff = Object.fromEntries((await q(sb.from('effacements').select('fil,jusqu_a'))).map((e) => [e.fil, Number(e.jusqu_a)])); } catch (e) { S.eff = {}; }
     },
+    // Mes réglages de notifications (pas de ligne = tout).
+    notifReg: async () => {
+      try {
+        const r = (await q(sb.from('notif_reglages').select('mentions,prives,coupes').eq('user_id', S.me.id)))[0];
+        S.notifReg = { mentions: r ? r.mentions : true, prives: r ? r.prives : true, coupes: (r && r.coupes) || [] };
+      } catch (e) { S.notifReg = { mentions: true, prives: true, coupes: [] }; }
+    },
     conv: async () => { S.conv = await q(sb.from('convocations').select('match_id,joueur_id,reponse,repondu_par,repondu_le')); },
     joueurs: async () => { S.joueurs = await q(sb.from('joueurs').select('id,categorie,prenom,nom,numero,poste,compte')); },
     resp: async () => { S.resp = await q(sb.from('responsables').select('joueur_id,user_id')); },
@@ -507,7 +547,7 @@
   };
   const reload = (...noms) => Promise.all(noms.map((n) => LOAD[n]()));
 
-  const COLS_MSG = 'id,fil,user_id,texte,photo,cree_le';
+  const COLS_MSG = 'id,fil,user_id,texte,photo,mentions,cree_le';
   // Message d'une discussion privée que j'ai supprimée (avant la suppression) : il ne s'affiche plus chez moi.
   const efface = (m) => S.eff[m.fil] != null && m.id <= S.eff[m.fil];
   const sansEfface = (req, fil) => (S.eff[fil] != null ? req.gt('id', S.eff[fil]) : req);
@@ -537,6 +577,7 @@
   function initNonLus(rows) {
     S.last = {};
     S.unread = {};
+    S.cites = {};
     const lu = luGet();
     const premier = !Object.keys(lu).length;
     for (const m of rows) {
@@ -546,7 +587,11 @@
     // Premier lancement : tout est lu. Ensuite, une discussion encore jamais vue (un groupe où l'on vient d'entrer,
     // un premier message privé reçu pendant que l'appli était fermée) a ses messages non lus.
     for (const f of Object.keys(S.last)) if (lu[f] == null) lu[f] = premier ? S.last[f].id : 0;
-    for (const m of rows) if (m.id > (lu[m.fil] || 0) && m.user_id !== S.me.id) S.unread[m.fil] = (S.unread[m.fil] || 0) + 1;
+    for (const m of rows) {
+      if (m.id <= (lu[m.fil] || 0) || m.user_id === S.me.id) continue;
+      S.unread[m.fil] = (S.unread[m.fil] || 0) + 1;
+      if (citeMoi(m)) S.cites[m.fil] = true;
+    }
     luSet(lu);
     majPastilles();
   }
@@ -555,6 +600,7 @@
     const dernier = S.last[fil] ? S.last[fil].id : 0;
     if ((lu[fil] || 0) < dernier) { lu[fil] = dernier; luSet(lu); }
     S.unread[fil] = 0;
+    S.cites[fil] = false;
     majPastilles();
   }
   // Messages non lus d'une section des discussions (club, groupes, privés), ou de toutes.
@@ -582,8 +628,10 @@
     if (regarde || m.user_id === S.me.id) marquerLu(m.fil);
     else if (direct) {
       S.unread[m.fil] = (S.unread[m.fil] || 0) + 1;
+      if (citeMoi(m)) S.cites[m.fil] = true;
       majPastilles();
-      if (dansPrive(m.fil) && !document.hidden) toast(tr('Message privé de {p}', { p: prenomDe(m.user_id) }));
+      if (citeMoi(m) && !document.hidden && !dansPrive(m.fil)) toast(tr('{p} vous a mentionné dans {f}', { p: prenomDe(m.user_id), f: filNom(m.fil) }));
+      else if (dansPrive(m.fil) && !document.hidden) toast(tr('Message privé de {p}', { p: prenomDe(m.user_id) }));
     }
     if (m.photo && S.galerie[m.fil] && !S.galerie[m.fil].liste.some((x) => x.id === m.id)) {
       S.galerie[m.fil].liste.unshift(m);
@@ -1249,7 +1297,7 @@
     return `<a class="fil-ligne" href="#/fil/${enc(f)}">
       <div class="fil-avatar${avatar ? ` ${avatar}` : ''}">${esc(filAbrev(f))}</div>
       <div class="fil-corps"><div class="fil-nom">${esc(filNom(f))}${estGroupe(f) || estPrive(f) ? '' : badgeVeille(f)}</div><div class="fil-dernier">${apercu}</div></div>
-      <div class="fil-droite">${last ? `<span class="fil-heure">${esc(quand(last.cree_le))}</span>` : ''}${n ? `<b class="pastille">${n > 99 ? '99+' : n}</b>` : ''}</div></a>`;
+      <div class="fil-droite">${last ? `<span class="fil-heure">${esc(quand(last.cree_le))}</span>` : ''}<span class="pastilles">${n && S.cites[f] ? `<b class="pastille cite" title="${tr('On vous a mentionné')}">@</b>` : ''}${n ? `<b class="pastille">${n > 99 ? '99+' : n}</b>` : ''}</span></div></a>`;
   }
   const recents = (liste) => liste.slice().sort((a, b) => ((S.last[b] || {}).id || 0) - ((S.last[a] || {}).id || 0) || fr(filNom(a), filNom(b)));
 
@@ -1337,8 +1385,10 @@
       html: `${enteteFil(fil)}<div class="fil" id="fil" data-fil="${esc(fil)}">${S.msgs[fil] ? filHtml(fil) : `<div class="vide">${tr('Chargement…')}</div>`}</div>
         ${!peutEcrire(fil) ? `<p class="lecture-seule">${texteLectureSeule(fil)}</p>` : `<form class="saisie" data-form="message" autocomplete="off">
           <div class="a-envoyer" id="a-envoyer"${S.envoi.liste.length ? '' : ' hidden'}>${aEnvoyerHtml()}</div>
+          <div class="mentions-choix" id="mentions-choix" role="listbox" aria-label="${tr('Mentionner quelqu\'un')}" hidden></div>
           <div class="saisie-ligne">
             <label class="ic joindre" title="${tr('Ajouter des photos')}">${IC.photo}<input type="file" accept="image/*" multiple data-change="photo-choisie" aria-label="${tr('Ajouter des photos')}"></label>
+            ${estPrive(fil) ? '' : `<button type="button" class="ic arobase" data-act="mention-ouvrir" title="${tr('Mentionner quelqu\'un')}" aria-label="${tr('Mentionner quelqu\'un')}">@</button>`}
             <textarea name="texte" rows="1" maxlength="2000" placeholder="${tr('Votre message…')}" aria-label="${tr('Votre message')}"></textarea>
             <button class="ic envoyer" aria-label="${tr('Envoyer')}">${IC.send}</button>
           </div>
@@ -1357,10 +1407,10 @@
       if (j !== jour) { jour = j; h += `<div class="sep-jour">${esc(jourLong(j))}</div>`; }
       const moi = m.user_id === S.me.id;
       const peut = moi || (isDir() && !estPrive(fil)); // en privé, chacun ne supprime que ses messages
-      h += `<div class="bulle${moi ? ' moi' : ''}${m.photo ? ' a-photo' : ''}"${peut ? ' data-act="bulle"' : ''}>
+      h += `<div class="bulle${moi ? ' moi' : ''}${m.photo ? ' a-photo' : ''}${citeMoi(m) ? ' cite-moi' : ''}"${peut ? ' data-act="bulle"' : ''}>
         ${moi || estPrive(fil) ? '' : `<div class="auteur">${esc(nomDe(m.user_id))}</div>`}
         ${m.photo ? vignetteHtml(m, 'bulle-photo') : ''}
-        ${m.texte ? `<div class="texte">${linkify(esc(m.texte))}</div>` : ''}
+        ${m.texte ? `<div class="texte">${texteMessage(m)}</div>` : ''}
         <div class="heure">${heureIso(m.cree_le)}</div>
         ${peut ? `<button class="suppr" data-act="suppr-msg" data-id="${m.id}">${tr('Supprimer')}</button>` : ''}</div>`;
     }
@@ -1448,6 +1498,29 @@
     box.innerHTML = aEnvoyerHtml();
     box.hidden = !S.envoi.liste.length;
     document.body.classList.toggle('envoi-photos', !box.hidden);
+  }
+
+  // Mentions : en tapant @, l'appli propose les personnes qui lisent la discussion (jusqu'à 6, filtrées par ce qui suit le @).
+  function requeteMention(ta) {
+    const avant = ta.value.slice(0, ta.selectionStart);
+    const r = /(^|\s)@([^@\n]{0,40})$/u.exec(avant);
+    return r ? { debut: avant.length - r[2].length - 1, q: r[2] } : null;
+  }
+  const sansAccents = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  function majMentions(ta) {
+    const box = document.getElementById('mentions-choix');
+    if (!box) return;
+    const fil = filOuvert();
+    const r = fil && !estPrive(fil) && ta ? requeteMention(ta) : null;
+    const q = r ? sansAccents(r.q).replace(/\s+/g, ' ').trimStart() : '';
+    const gens = !r ? [] : lecteursFil(fil).filter((p) => {
+      if (p.id === S.me.id) return false;
+      const n = sansAccents(nomComplet(p));
+      return !q || n.startsWith(q.trimEnd()) || n.split(' ').some((mot) => mot.startsWith(q.trimEnd()));
+    }).slice(0, 6);
+    box.hidden = !gens.length;
+    box.innerHTML = gens.map((p) => `<button type="button" role="option" data-act="mention-choisir" data-id="${esc(p.id)}">
+      <span class="fil-avatar prv petit">${esc(lettres(nomComplet(p)))}</span><span>${esc(nomComplet(p))}</span></button>`).join('');
   }
 
   // Galerie : toutes les photos d'une discussion.
@@ -2349,6 +2422,7 @@
     const tel = S.coord.get(S.me.id) || '';
     let h = `<section class="carte"><h3>${esc(nomComplet(S.me))}</h3><p>${esc(u.email)}${tel ? `<br>${esc(tel)}` : ''}</p><p class="discret">${esc(rolesTexte(S.me.id) || tr('Pas encore rattaché à une catégorie.'))}</p></section>
       ${roleDir() ? cartePause() : ''}
+      ${carteNotifs()}
       <section class="carte"><h3>${tr('Langue')}</h3><div class="segment langue"><button type="button" class="${anglais() ? '' : 'on'}" data-act="langue" data-langue="fr" lang="fr">Français</button><button type="button" class="${anglais() ? 'on' : ''}" data-act="langue" data-langue="en" lang="en">English</button></div>
       <p class="discret petit-aide">${tr('Change les textes de l\'appli sur ce téléphone. Les messages des membres et les infos de la FFF restent en français.')}</p></section>
       <form class="carte" data-form="profil"><h3>${tr('Mes coordonnées')}</h3><div class="deux"><label class="champ"><span>${tr('Prénom')}</span><input name="prenom" required maxlength="60" value="${esc(S.me.prenom)}" autocomplete="given-name"></label>
@@ -2373,10 +2447,105 @@
       <label class="champ"><span>${tr('Nouveau mot de passe (8 caractères minimum)')}</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
       <button class="btn sec">${tr('Changer')}</button></form>
       <section class="carte"><h3>${tr('Mes données')}</h3>
-      <p class="discret">${tr("Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Votre téléphone, si vous le donnez, est visible des dirigeants et des coachs de vos catégories (et des membres de vos équipes si vous êtes coach). Les discussions d'une catégorie ou d'un groupe ne sont lues que par leurs membres, et une discussion privée seulement par vous deux (pas même par les administrateurs). Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.")}</p>
+      <p class="discret">${tr("Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Votre téléphone, si vous le donnez, est visible des dirigeants et des coachs de vos catégories (et des membres de vos équipes si vous êtes coach). Les discussions d'une catégorie ou d'un groupe ne sont lues que par leurs membres, et une discussion privée seulement par vous deux (pas même par les administrateurs). Si vous activez les notifications, l'adresse technique de ce téléphone est gardée pour vous les envoyer ; elle est effacée quand vous les coupez ou vous déconnectez. Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.")}</p>
       <div class="boutons"><button class="btn sec" data-act="deconnexion">${tr('Se déconnecter')}</button><button class="btn danger" data-act="suppr-compte">${tr('Supprimer mon compte')}</button></div></section>
       <p class="version">${tr('Appli SCSP')} v${VERSION} · Ensemble, tout devient possible</p>`;
-    return { titre: tr('Mon profil'), html: h };
+    return { titre: tr('Mon profil'), html: h, apres: () => { majEtatNotifs(); } };
+  }
+
+  /* ---------- Notifications sur le téléphone (Vince, 26/12) ----------
+     Après chaque message, l'appli demande à la fonction Supabase « notifier » de l'annoncer : la base décide qui prévenir
+     (mentions @, privés, discussions du club et groupes que la personne lit et n'a pas coupés). Chaque téléphone s'abonne
+     depuis « Mon profil » (norme Web Push : sur iPhone, l'appli doit être installée sur l'écran d'accueil, iOS 16.4 ou plus). */
+  function annoncer(m) {
+    if (CFG.demo || !sb || !m || !m.id) return;
+    sb.functions.invoke('notifier', { body: { message: m.id } }).catch(() => {});
+  }
+  const pushPossible = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const estIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const appliInstallee = () => window.matchMedia('(display-mode: standalone)').matches || !!navigator.standalone;
+  const deB64u = (t) => {
+    const b = t.replace(/-/g, '+').replace(/_/g, '/');
+    return Uint8Array.from(atob(b + '='.repeat((4 - (b.length % 4)) % 4)), (c) => c.charCodeAt(0));
+  };
+  async function abonnementActuel() {
+    if (!pushPossible()) return null;
+    const reg = await navigator.serviceWorker.getRegistration();
+    return reg ? reg.pushManager.getSubscription() : null;
+  }
+  async function enregistrerAbonnement(abo) {
+    const j = abo.toJSON();
+    try {
+      await q(sb.rpc('enregistrer_abonnement', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_langue: LANGUE }));
+    } catch (e) {
+      if (String(e && e.code) === '23514') throw new Error(tr("Ce navigateur utilise un service de notifications que l'appli ne connaît pas. Essayez avec Chrome, Safari ou Firefox."));
+      throw e;
+    }
+  }
+  async function couperNotifs() {
+    const abo = await abonnementActuel();
+    if (!abo) return;
+    await sb.from('push_abonnements').delete().eq('endpoint', abo.endpoint);
+    await abo.unsubscribe();
+  }
+  // État de ce téléphone : aperçu, à installer d'abord (iPhone), impossible, bloqué, pas activé, activé.
+  async function etatNotifs() {
+    if (CFG.demo) return 'apercu';
+    if (!pushPossible()) return estIOS() && !appliInstallee() ? 'installer' : 'impossible';
+    if (Notification.permission === 'denied') return 'bloque';
+    try {
+      const abo = await abonnementActuel();
+      if (!abo || Notification.permission !== 'granted') return 'off';
+      // Le téléphone est abonné : on vérifie que la base le connaît encore (sinon on le lui redonne).
+      const ici = await q(sb.from('push_abonnements').select('endpoint').eq('endpoint', abo.endpoint));
+      if (!ici.length) await enregistrerAbonnement(abo);
+      return 'on';
+    } catch (e) { return 'off'; }
+  }
+  function etatNotifsHtml() {
+    switch (S.notifEtat) {
+      case 'apercu': return `<p class="discret">${tr("Dans l'aperçu, les notifications ne s'activent pas : elles se testent sur le téléphone, avec l'appli installée.")}</p>`;
+      case 'installer': return `<p>${tr("Sur iPhone, installez d'abord l'appli : dans Safari, touchez Partager puis « Sur l'écran d'accueil ». Ouvrez-la ensuite depuis son icône et revenez ici.")}</p>`;
+      case 'impossible': return `<p>${tr("Ce navigateur ne peut pas recevoir de notifications. Installez l'appli sur votre téléphone (sur iPhone : iOS 16.4 ou plus récent).")}</p>`;
+      case 'bloque': return `<p>${tr("Les notifications sont bloquées pour l'appli sur ce téléphone. Autorisez-les dans les réglages du téléphone, puis revenez ici.")}</p>`;
+      case 'off': return `<p>${tr('Pas encore activées sur ce téléphone.')}</p><button class="btn" data-act="notifs-activer">${tr('Activer sur ce téléphone')}</button>`;
+      case 'on': return `<p class="ok-notifs">✓ ${tr('Activées sur ce téléphone.')}</p>
+        <div class="boutons"><button class="btn sec" data-act="notifs-essai">${tr('Envoyer un essai')}</button><button class="btn sec" data-act="notifs-couper">${tr('Couper sur ce téléphone')}</button></div>`;
+      default: return `<p class="discret">${tr('Chargement…')}</p>`;
+    }
+  }
+  async function majEtatNotifs() {
+    S.notifEtat = await etatNotifs();
+    const box = document.getElementById('notif-etat');
+    if (box) box.innerHTML = etatNotifsHtml();
+  }
+  function carteNotifs() {
+    const r = S.notifReg;
+    const liste = [...fils(), ...filsGroupes()];
+    return `<section class="carte" id="carte-notifs"><h3>${tr('Notifications')}</h3>
+      <div id="notif-etat">${etatNotifsHtml()}</div>
+      <h4 class="sous-titre">${tr('Me prévenir')}</h4>
+      <label class="coche"><input type="checkbox" data-change="notif-reglage" data-cle="mentions"${r.mentions ? ' checked' : ''}><span>${tr('Quand on me mentionne avec @')}</span></label>
+      <label class="coche"><input type="checkbox" data-change="notif-reglage" data-cle="prives"${r.prives ? ' checked' : ''}><span>${tr('Des messages privés')}</span></label>
+      <p class="discret petit-aide">${tr('Des nouveaux messages de ces discussions (décochez celles qui ne doivent pas vous prévenir ; un @ vous prévient quand même) :')}</p>
+      <div class="choix-fils">${liste.map((f) => `<label class="coche"><input type="checkbox" data-change="notif-fil" value="${esc(f)}"${r.coupes.includes(f) ? '' : ' checked'}><span>${esc(filNom(f))}</span></label>`).join('')}</div>
+      </section>`;
+  }
+  async function sauverReglagesNotifs(changement) {
+    const avant = S.notifReg;
+    S.notifReg = { ...avant, ...changement };
+    try {
+      await q(sb.from('notif_reglages').upsert({ user_id: S.me.id, ...S.notifReg, maj_le: new Date().toISOString() }, { onConflict: 'user_id' }));
+      toast('Réglage enregistré');
+    } catch (e) {
+      S.notifReg = avant;
+      toast(errMsg(e), 'err');
+      rendu();
+    }
+  }
+  // Changement de langue : les notifications de ce téléphone suivent.
+  async function langueNotifs() {
+    try { const abo = await abonnementActuel(); if (abo && valide()) await enregistrerAbonnement(abo); } catch (e) { /* plus tard */ }
   }
 
   /* ================= Actions ================= */
@@ -2393,6 +2562,7 @@
     langue: (el) => {
       LANGUE = el.dataset.langue === 'en' ? 'en' : 'fr';
       stock.set(CLE_LANGUE, LANGUE);
+      if (!CFG.demo) langueNotifs();
       majFormats();
       if (valide() && document.getElementById('vue')) { coquille(); rendu(); } else if (S.me && !valide()) afficherAttente(); else if (sb) afficherAuth(); else root.innerHTML = ecranConfig();
       toast(anglais() ? 'App now in English' : 'Appli en français');
@@ -2406,7 +2576,61 @@
       piste.scrollTo({ left: piste.children[i].offsetLeft - piste.children[0].offsetLeft, behavior: 'smooth' });
     },
     'auth-mode': (el) => { S.authMode = el.dataset.mode; afficherAuth(); },
-    deconnexion: (el) => run(el, async () => { await sb.auth.signOut(); arreter(); location.hash = ''; afficherAuth(); }),
+    'mention-ouvrir': () => {
+      const ta = document.querySelector('.saisie textarea');
+      if (!ta) return;
+      const i = ta.selectionStart ?? ta.value.length;
+      const avant = ta.value.slice(0, i);
+      const ajout = !avant || /\s$/.test(avant) ? '@' : ' @';
+      ta.value = avant + ajout + ta.value.slice(ta.selectionEnd ?? i);
+      ta.focus();
+      ta.setSelectionRange(i + ajout.length, i + ajout.length);
+      hauteurAuto(ta);
+      majMentions(ta);
+    },
+    'mention-choisir': (el) => {
+      const ta = document.querySelector('.saisie textarea');
+      const p = S.profils.get(el.dataset.id);
+      if (!ta || !p) return;
+      const r = requeteMention(ta);
+      const debut = r ? r.debut : ta.selectionStart;
+      const fin = r ? r.debut + 1 + r.q.length : ta.selectionEnd;
+      const nom = `@${nomComplet(p)} `;
+      ta.value = ta.value.slice(0, debut) + nom + ta.value.slice(fin).replace(/^ /, '');
+      const pos = debut + nom.length;
+      ta.focus();
+      ta.setSelectionRange(pos, pos);
+      hauteurAuto(ta);
+      majMentions(null);
+    },
+    // En se déconnectant, ce téléphone ne reçoit plus les notifications de ce compte.
+    deconnexion: (el) => run(el, async () => { try { await couperNotifs(); } catch (e) { /* hors ligne */ } await sb.auth.signOut(); arreter(); location.hash = ''; afficherAuth(); }),
+    // Le tout premier geste doit être la demande d'autorisation (exigé par l'iPhone) : rien n'est attendu avant.
+    'notifs-activer': (el) => run(el, async () => {
+      const permis = await Notification.requestPermission();
+      if (permis !== 'granted') { await majEtatNotifs(); throw new Error(tr('Notifications refusées sur ce téléphone.')); }
+      const reg = (await navigator.serviceWorker.getRegistration()) || (await navigator.serviceWorker.register('sw.js'));
+      await navigator.serviceWorker.ready;
+      const { data, error } = await sb.functions.invoke('notifier', { body: { cle: true } });
+      if (error || !data || !data.cle) throw new Error(tr('Le service de notifications ne répond pas. Réessayez plus tard.'));
+      const cle = deB64u(data.cle);
+      let abo = await reg.pushManager.getSubscription();
+      const ancienne = abo && abo.options && abo.options.applicationServerKey ? new Uint8Array(abo.options.applicationServerKey) : null;
+      if (abo && (!ancienne || ancienne.join() !== cle.join())) { await abo.unsubscribe(); abo = null; }
+      if (!abo) abo = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: cle });
+      await enregistrerAbonnement(abo);
+      toast('Notifications activées');
+      await majEtatNotifs();
+    }),
+    'notifs-essai': (el) => run(el, async () => {
+      const abo = await abonnementActuel();
+      if (!abo) { await majEtatNotifs(); return; }
+      const id = await q(sb.rpc('demander_essai', { p_endpoint: abo.endpoint }));
+      const { data, error } = await sb.functions.invoke('notifier', { body: { essai: id } });
+      if (error || !data || !data.envoyes) throw new Error(tr("L'essai n'est pas parti. Coupez puis réactivez les notifications sur ce téléphone."));
+      toast('Essai envoyé : la notification arrive dans quelques secondes');
+    }),
+    'notifs-couper': (el) => run(el, async () => { await couperNotifs(); toast('Notifications coupées sur ce téléphone'); await majEtatNotifs(); }),
     'verifier-statut': (el) => run(el, () => verifierStatut(true)),
     actualiser: (el) => run(el, async () => { S.comptes = null; await actualiser(true); toast('À jour'); }),
     'cal-mode': (el) => { S.cal.mode = el.dataset.mode; rendu(); },
@@ -2450,6 +2674,7 @@
         if (poste) {
           const msg = await q(sb.from('messages').insert({ fil: e.categorie, texte }).select('id,fil,user_id,texte,cree_le').single());
           ajouterMessage(msg, false);
+          annoncer(msg);
         }
         await reload('entr');
         toast(annule ? 'Séance annulée' : 'Séance rétablie');
@@ -2839,6 +3064,9 @@
       const fil = boite && boite.dataset.fil;
       const photos = S.envoi.fil === fil ? S.envoi.liste.slice() : [];
       if (!boite || (!texte && !photos.length)) return;
+      // Les personnes mentionnées avec @ (seulement si le message en contient : la colonne reste vide sinon).
+      const mentions = mentionsDans(texte, fil);
+      const avec = (row) => (mentions.length ? { ...row, mentions } : row);
       busy(f, async () => {
         try { await envoyer(); } catch (e) {
           // Message privé refusé par la base : l'autre personne vous a bloqué ou n'a plus de compte validé.
@@ -2848,10 +3076,12 @@
       });
       async function envoyer() {
         if (!photos.length) {
-          const m = await q(sb.from('messages').insert({ fil, texte }).select(COLS_MSG).single());
+          const m = await q(sb.from('messages').insert(avec({ fil, texte })).select(COLS_MSG).single());
           ta.value = '';
           hauteurAuto(ta);
+          majMentions(null);
           ajouterMessage(m, false);
+          annoncer(m);
           ta.focus();
           return;
         }
@@ -2862,14 +3092,14 @@
           await q(sb.storage.from('photos').upload(chemin, p.blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false }));
           let m;
           try {
-            m = await q(sb.from('messages').insert({ fil, texte: i === 0 ? texte : '', photo: chemin }).select(COLS_MSG).single());
+            m = await q(sb.from('messages').insert(i === 0 ? avec({ fil, texte, photo: chemin }) : { fil, texte: '', photo: chemin }).select(COLS_MSG).single());
           } catch (e) {
             sb.storage.from('photos').remove([chemin]).catch(() => {});
             throw e;
           }
           S.photos[chemin] = { url: p.url, exp: Infinity };
           S.envoi.liste = S.envoi.liste.filter((x) => x !== p);
-          if (i === 0) { ta.value = ''; hauteurAuto(ta); }
+          if (i === 0) { ta.value = ''; hauteurAuto(ta); majMentions(null); annoncer(m); } // une notification pour l'envoi, pas une par photo
           majAEnvoyer();
           ajouterMessage(m, false);
         }
@@ -2893,6 +3123,7 @@
           const texte = texteConvocation(parId(S.matchs, m.id));
           const msg = await q(sb.from('messages').insert({ fil: m.categorie, texte }).select('id,fil,user_id,texte,cree_le').single());
           ajouterMessage(msg, false);
+          annoncer(msg);
         }
         toast('Convocation enregistrée');
         location.hash = `#/match/${m.id}`;
@@ -2942,6 +3173,7 @@
         if (e.annoncer && e.annoncer.checked && peutEcrire(cat)) {
           const msg = await q(sb.from('messages').insert({ fil: cat, texte: texteSeances(cat, row, pas, jours) }).select('id,fil,user_id,texte,cree_le').single());
           ajouterMessage(msg, false);
+          annoncer(msg);
         }
         await reload('entr');
         toast(jours.length > 1 ? tr('{n} séances programmées', { n: jours.length }) : 'Séance programmée');
@@ -3046,6 +3278,12 @@
   const CHG = {
     'cal-filtre': (el) => { S.cal.filtre = el.value; rendu(); },
     'groupe-membre': () => majCompteGroupe(),
+    'notif-reglage': (el) => sauverReglagesNotifs({ [el.dataset.cle]: el.checked }),
+    'notif-fil': (el) => {
+      const coupes = new Set(S.notifReg.coupes);
+      if (el.checked) coupes.delete(el.value); else coupes.add(el.value);
+      sauverReglagesNotifs({ coupes: [...coupes] });
+    },
     'photo-choisie': async (el) => {
       const fichiers = [...(el.files || [])];
       el.value = '';
@@ -3107,7 +3345,7 @@
   });
   document.addEventListener('input', (e) => {
     const t = e.target;
-    if (t.matches('.saisie textarea')) hauteurAuto(t);
+    if (t.matches('.saisie textarea')) { hauteurAuto(t); majMentions(t); }
     if (t.dataset.input === 'bureau-filtre') {
       S.bureauFiltre = t.value;
       const box = document.getElementById('liste-comptes');
@@ -3126,6 +3364,8 @@
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && document.getElementById('annonce-pop')) { fermerAnnonces(); return; }
+    const choix = document.getElementById('mentions-choix');
+    if (e.key === 'Escape' && choix && !choix.hidden) { majMentions(null); return; }
     if (visio) {
       if (e.key === 'Escape') { fermerPhoto(); return; }
       if (e.key === 'ArrowLeft') { photoVoisine(-1); return; }
@@ -3159,6 +3399,11 @@
   });
   if (!CFG.demo && 'serviceWorker' in navigator && location.protocol === 'https:') {
     window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+    // Notification touchée pendant que l'appli est ouverte : on va à la discussion.
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      const lien = e.data && e.data.aller;
+      if (typeof lien === 'string' && lien.startsWith('#/')) location.hash = lien;
+    });
   }
 
   appliquerTheme(themeActuel());

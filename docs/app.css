@@ -636,3 +636,22 @@ a.tel svg { width: 16px; height: 16px; flex: none; }
 .ligne a.tel { margin-left: auto; margin-right: .4rem; }
 .petit-aide { font-size: .8rem; margin: -.5rem 0 .8rem; }
 input:disabled { color: var(--discret); background: var(--carte); }
+
+/* Mentions @ et notifications (Vince, 26/12) */
+.arobase { width: 36px; height: 44px; border-radius: 50%; color: var(--discret); flex: none; font-size: 1.25rem; font-weight: 700; background: none; border: 0; }
+.arobase:hover { color: var(--accent); }
+.mentions-choix { display: flex; flex-direction: column; max-height: 42vh; overflow-y: auto; background: var(--carte); border: 1px solid var(--ligne); border-radius: 12px; }
+.mentions-choix[hidden] { display: none; }
+.mentions-choix button { display: flex; gap: .6rem; align-items: center; padding: .45rem .7rem; background: none; border: 0; border-bottom: 1px solid var(--ligne); color: var(--texte); text-align: left; font-size: .95rem; }
+.mentions-choix button:last-child { border-bottom: 0; }
+.mentions-choix button:hover, .mentions-choix button:focus-visible { background: var(--carte-2); }
+.mention { color: var(--accent); font-weight: 700; }
+.mention.moi { background: var(--rouge-pale); border-radius: 4px; padding: 0 .15rem; }
+.bulle.moi .mention { color: #fff; text-decoration: underline; text-underline-offset: 2px; }
+.bulle.cite-moi { box-shadow: inset 3px 0 0 var(--accent); }
+.fil-droite .pastilles { display: inline-flex; gap: .25rem; }
+.pastille.cite { background: var(--carte-2); color: var(--accent); border: 1.5px solid var(--accent); }
+.sous-titre { font-size: .92rem; margin: 1rem 0 .3rem; }
+.choix-fils { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); column-gap: .8rem; }
+.choix-fils .coche { margin: .35rem 0; }
+.ok-notifs { color: var(--vert); font-weight: 650; }
