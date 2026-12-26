@@ -39,7 +39,7 @@ create table if not exists public.profils (
   cree_le timestamptz not null default now()
 );
 -- Droit « communication » : accès à la discussion Communication (posts Facebook/Instagram, affiches).
--- Indépendant du rôle : un parent, un joueur ou un coach peut l'avoir. Les dirigeants y ont accès d'office.
+-- Indépendant du rôle : un parent, un joueur ou un coach peut l'avoir ; un dirigeant ne l'a que s'il se le donne.
 alter table public.profils add column if not exists communication boolean not null default false;
 -- Mode membre (Vince, 24/12) : un dirigeant ou un administrateur peut mettre ses droits en pause
 -- pour utiliser l'appli comme un simple membre (joueur, parent, coach), puis les reprendre lui-même.
@@ -286,12 +286,11 @@ language sql stable security definer set search_path = public as $$
     or (f not in ('bureau', 'communication') and public.dans_categorie (f)));
 $$;
 
--- Qui lit quel fil : ceux qui peuvent y écrire, et en plus le droit communication
--- lit les fils de toutes les catégories (sans y écrire) pour y prendre des infos.
+-- Qui lit quel fil : ceux qui peuvent y écrire, et eux seuls. Le droit communication ne donne plus
+-- la lecture des discussions des catégories (Vince, 26/12) : il a Général et Communication (et Bureau s'il est dirigeant).
 create or replace function public.peut_lire_fil (f text) returns boolean
 language sql stable security definer set search_path = public as $$
-  select public.peut_ecrire_fil (f)
-      or (public.est_comm () and f <> 'bureau');
+  select public.peut_ecrire_fil (f);
 $$;
 
 -- Une photo du stockage est visible par ceux qui lisent la discussion où elle a été envoyée.

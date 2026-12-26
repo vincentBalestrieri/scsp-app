@@ -278,12 +278,11 @@
   // (être dirigeant ne le donne pas : un dirigeant qui fait la communication se le donne en plus).
   const aDroitComm = (p) => !!p && p.statut === 'valide' && !!p.communication;
   const estComm = () => aDroitComm(S.me);
-  // Le droit communication lit aussi les discussions de toutes les catégories (sans y écrire), pour y prendre des infos.
   // Discussions des catégories : seulement leurs membres (joueurs, parents, coachs). Un dirigeant n'y entre
   // que s'il est membre de la catégorie (Vince, 20/12) ; il a en plus Général et Bureau.
   const catsMembre = () => ordreCats(new Set(adhDe(S.me.id).map((a) => a.categorie)));
-  const fils = () => ['general', ...(isDir() ? ['bureau'] : []), ...(estComm() ? ['communication'] : []),
-    ...(estComm() ? S.cats.map((c) => c.id) : catsMembre())];
+  // Le droit communication ne donne pas les discussions des catégories (Vince, 26/12) : seulement Communication en plus.
+  const fils = () => ['general', ...(isDir() ? ['bureau'] : []), ...(estComm() ? ['communication'] : []), ...catsMembre()];
   const peutEcrire = (f) => f === 'general' || (f === 'bureau' ? isDir() : f === 'communication' ? estComm() : catsMembre().includes(f));
 
   const catNomFr = (id) => (S.cats.find((c) => c.id === id) || {}).nom || id || ''; // pour les messages postés
@@ -1175,7 +1174,7 @@
     return {
       titre: tr('Discussions'),
       html: `<section class="carte liste-fils">${lignes}</section>
-        <p class="discret centre">${tr('Chaque catégorie a sa discussion : seuls ses joueurs, parents et coachs la voient, photos comprises (et ceux qui ont le droit communication, en lecture seule).')}</p>`,
+        <p class="discret centre">${tr('Chaque catégorie a sa discussion : seuls ses joueurs, parents et coachs la voient, photos comprises.')}</p>`,
     };
   }
 
@@ -1188,7 +1187,7 @@
       titre: filNom(fil),
       action: { href: `#/photos/${enc(fil)}`, label: tr('Photos de la discussion'), icone: IC.galerie },
       html: `<div class="fil" id="fil" data-fil="${esc(fil)}">${S.msgs[fil] ? filHtml(fil) : `<div class="vide">${tr('Chargement…')}</div>`}</div>
-        ${!peutEcrire(fil) ? `<p class="lecture-seule">${tr('Droit communication : vous lisez cette discussion pour y prendre des infos, sans pouvoir y écrire.')}</p>` : `<form class="saisie" data-form="message" autocomplete="off">
+        ${!peutEcrire(fil) ? `<p class="lecture-seule">${tr('Vous ne pouvez pas écrire dans cette discussion.')}</p>` : `<form class="saisie" data-form="message" autocomplete="off">
           <div class="a-envoyer" id="a-envoyer"${S.envoi.liste.length ? '' : ' hidden'}>${aEnvoyerHtml()}</div>
           <div class="saisie-ligne">
             <label class="ic joindre" title="${tr('Ajouter des photos')}">${IC.photo}<input type="file" accept="image/*" multiple data-change="photo-choisie" aria-label="${tr('Ajouter des photos')}"></label>
@@ -1996,7 +1995,7 @@
       <div class="deux"><label class="champ"><span>${tr('Statut du compte')}</span><select name="statut"${gereStatut ? '' : ' disabled'}>${opt('valide', tr('Validé'), c.statut)}${opt('en_attente', tr('En attente'), c.statut)}${opt('refuse', tr('Refusé'), c.statut)}</select></label>
       <label class="champ"><span>${tr('Dirigeant')}</span><select name="role"${gereRole ? '' : ' disabled'}>${opt('membre', tr('Non'), c.role)}${opt('dirigeant', tr('Oui'), c.role)}${opt('admin', tr('Oui, administrateur'), c.role)}</select></label></div>
       <p class="discret">${tr("Un dirigeant gère les comptes, les équipes et l'agenda de toutes les catégories et a la discussion Bureau ; il n'entre dans la discussion d'une catégorie que s'il en est membre. Un administrateur peut en plus nommer les dirigeants et lit les idées et problèmes.")}${isAdmin() ? '' : tr(' Seul un administrateur peut changer ce choix.')}</p>
-      <label class="coche"><input type="checkbox" name="communication"${(S.profils.get(c.id) || {}).communication ? ' checked' : ''}> <span>${tr("Droit communication : accès à la discussion Communication, où l'on prépare les posts Facebook et Instagram et les affiches, et lecture des discussions de toutes les catégories pour y prendre des infos.")}</span></label>
+      <label class="coche"><input type="checkbox" name="communication"${(S.profils.get(c.id) || {}).communication ? ' checked' : ''}> <span>${tr("Droit communication : accès à la discussion Communication, où l'on prépare les posts Facebook et Instagram et les affiches, et tous les matchs et classements du club à l'accueil.")}</span></label>
       <h3>${tr('Rôles dans les équipes')}</h3>
       <p class="discret">${tr("Cochez tout ce qui s'applique : une même personne peut être à la fois joueur, parent et coach, dans plusieurs catégories, et dirigeant en plus.")}</p>
       <div class="champ"><table class="grille"><thead><tr><th></th><th>${tr('Joueur')}</th><th>${tr('Parent')}</th><th>${tr('Coach')}</th></tr></thead><tbody>
@@ -2158,7 +2157,7 @@
       <label class="champ"><span>${tr('Nouveau mot de passe (8 caractères minimum)')}</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
       <button class="btn sec">${tr('Changer')}</button></form>
       <section class="carte"><h3>${tr('Mes données')}</h3>
-      <p class="discret">${tr("Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Votre téléphone, si vous le donnez, est visible des dirigeants et des coachs de vos catégories (et des membres de vos équipes si vous êtes coach). Les discussions d'une catégorie ne sont lues que par ses membres, et par les quelques personnes qui ont le droit communication (en lecture seule). Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.")}</p>
+      <p class="discret">${tr("Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Votre téléphone, si vous le donnez, est visible des dirigeants et des coachs de vos catégories (et des membres de vos équipes si vous êtes coach). Les discussions d'une catégorie ne sont lues que par ses membres. Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.")}</p>
       <div class="boutons"><button class="btn sec" data-act="deconnexion">${tr('Se déconnecter')}</button><button class="btn danger" data-act="suppr-compte">${tr('Supprimer mon compte')}</button></div></section>
       <p class="version">${tr('Appli SCSP')} v${VERSION} · Ensemble, tout devient possible</p>`;
     return { titre: tr('Mon profil'), html: h };
