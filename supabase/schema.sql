@@ -208,6 +208,34 @@ create table if not exists public.coordonnees (
   maj_le timestamptz not null default now()
 );
 
+-- Groupes de discussion (Vince, 26/12) : créés par les administrateurs, qui choisissent leurs membres.
+-- Leur discussion s'appelle « groupe:<id> » dans la table messages ; seuls les membres du groupe la lisent.
+create table if not exists public.groupes (
+  id bigint generated always as identity primary key,
+  nom text not null check (char_length(nom) between 1 and 60),
+  description text not null default '' check (char_length(description) <= 300),
+  cree_par uuid default auth.uid () references public.profils (id) on delete set null,
+  cree_le timestamptz not null default now()
+);
+create table if not exists public.groupe_membres (
+  groupe_id bigint not null references public.groupes (id) on delete cascade,
+  user_id uuid not null references public.profils (id) on delete cascade,
+  primary key (groupe_id, user_id)
+);
+create index if not exists groupe_membres_user on public.groupe_membres (user_id);
+
+-- Messages privés (Vince, 26/12) : chacun peut écrire à la personne de son choix.
+-- La discussion s'appelle « prive:<id1>:<id2> » (les deux comptes, dans l'ordre) : elle n'est lue que par
+-- ces deux personnes, pas même par les administrateurs.
+-- Blocages : tant que l'une des deux bloque l'autre, aucune ne peut écrire dans leur discussion privée.
+create table if not exists public.blocages (
+  user_id uuid not null default auth.uid () references public.profils (id) on delete cascade,
+  bloque uuid not null references public.profils (id) on delete cascade,
+  cree_le timestamptz not null default now(),
+  primary key (user_id, bloque),
+  check (user_id <> bloque)
+);
+
 -- ---------- Accès de l'API ----------
 -- Donné explicitement : le projet n'ouvre pas les nouvelles tables à l'API automatiquement.
 -- Ce que chacun peut voir ou modifier est ensuite limité par les règles (RLS) plus bas.
@@ -216,7 +244,7 @@ grant select, insert, update, delete on
   public.categories, public.profils, public.adhesions, public.joueurs, public.responsables,
   public.matchs, public.convocations, public.benevolat, public.messages,
   public.entrainements, public.presences, public.retours, public.classements, public.coordonnees,
-  public.annonces
+  public.annonces, public.groupes, public.groupe_membres, public.blocages
   to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
@@ -273,9 +301,41 @@ language sql stable security definer set search_path = public as $$
     or exists (select 1 from public.adhesions a where a.user_id = u and a.fonction = 'coach' and public.dans_categorie (a.categorie)));
 $$;
 
+-- Membre du groupe dont la discussion est f (« groupe:<id> »). Comparé en texte : rien à convertir.
+create or replace function public.dans_groupe (f text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.est_valide () and exists (
+    select 1 from public.groupe_membres where 'groupe:' || groupe_id = f and user_id = auth.uid ());
+$$;
+
+-- Discussion privée « prive:<id1>:<id2> » (id1 avant id2) dont le compte connecté est l'une des deux personnes.
+create or replace function public.dans_prive (f text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(
+    f ~ '^prive:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and split_part(f, ':', 2) collate "C" < split_part(f, ':', 3) collate "C"
+    and auth.uid ()::text in (split_part(f, ':', 2), split_part(f, ':', 3)), false);
+$$;
+
+-- Écrire en privé : l'autre personne a un compte validé, et aucune des deux n'a bloqué l'autre.
+create or replace function public.peut_ecrire_prive (f text) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+declare
+  autre uuid;
+begin
+  if not public.est_valide () or not public.dans_prive (f) then
+    return false;
+  end if;
+  autre := (case when split_part(f, ':', 2) = auth.uid ()::text then split_part(f, ':', 3) else split_part(f, ':', 2) end)::uuid;
+  return exists (select 1 from public.profils where id = autre and statut = 'valide')
+     and not exists (select 1 from public.blocages
+                     where (user_id = auth.uid () and bloque = autre) or (user_id = autre and bloque = auth.uid ()));
+end $$;
+
 -- Qui écrit dans quel fil : le général pour tous, le bureau pour les dirigeants,
 -- la communication pour ceux qui ont le droit communication,
--- le fil d'une catégorie pour ses membres seulement (joueurs, parents, coachs).
+-- le fil d'une catégorie pour ses membres seulement (joueurs, parents, coachs),
+-- un groupe pour ses membres, une discussion privée pour ses deux personnes (Vince, 26/12).
 -- Un dirigeant n'entre dans le fil d'une catégorie que s'il en est membre (Vince, 20/12).
 create or replace function public.peut_ecrire_fil (f text) returns boolean
 language sql stable security definer set search_path = public as $$
@@ -283,14 +343,18 @@ language sql stable security definer set search_path = public as $$
     f = 'general'
     or (f = 'bureau' and public.est_dirigeant ())
     or (f = 'communication' and public.est_comm ())
-    or (f not in ('bureau', 'communication') and public.dans_categorie (f)));
+    or (f like 'groupe:%' and public.dans_groupe (f))
+    or (f like 'prive:%' and public.peut_ecrire_prive (f))
+    or (f not in ('bureau', 'communication') and f not like 'groupe:%' and f not like 'prive:%'
+        and public.dans_categorie (f)));
 $$;
 
 -- Qui lit quel fil : ceux qui peuvent y écrire, et eux seuls. Le droit communication ne donne plus
 -- la lecture des discussions des catégories (Vince, 26/12) : il a Général et Communication (et Bureau s'il est dirigeant).
+-- Une discussion privée reste lisible par ses deux personnes même quand elles ne peuvent plus y écrire (blocage, compte refusé).
 create or replace function public.peut_lire_fil (f text) returns boolean
 language sql stable security definer set search_path = public as $$
-  select public.peut_ecrire_fil (f);
+  select public.peut_ecrire_fil (f) or (public.est_valide () and public.dans_prive (f));
 $$;
 
 -- Une photo du stockage est visible par ceux qui lisent la discussion où elle a été envoyée.
@@ -421,6 +485,18 @@ drop trigger if exists convocation_reponse on public.convocations;
 create trigger convocation_reponse
   before update on public.convocations
   for each row execute function public.trace_reponse ();
+
+-- Un groupe supprimé emporte sa discussion.
+create or replace function public.groupe_supprime () returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.messages where fil = 'groupe:' || old.id;
+  return old;
+end $$;
+drop trigger if exists groupe_supprime on public.groupes;
+create trigger groupe_supprime
+  after delete on public.groupes
+  for each row execute function public.groupe_supprime ();
 
 -- Réponse à un entraînement : le joueur doit être de la catégorie, la séance pas annulée ;
 -- on garde qui a répondu et quand.
@@ -568,6 +644,9 @@ alter table public.retours enable row level security;
 alter table public.annonces enable row level security;
 alter table public.classements enable row level security;
 alter table public.coordonnees enable row level security;
+alter table public.groupes enable row level security;
+alter table public.groupe_membres enable row level security;
+alter table public.blocages enable row level security;
 
 -- Catégories
 drop policy if exists categories_lire on public.categories;
@@ -687,8 +766,9 @@ create policy messages_ecrire on public.messages for insert to authenticated
   with check (user_id = auth.uid () and public.peut_ecrire_fil (fil)
               and (photo is null or split_part(photo, '/', 1) = auth.uid ()::text));
 drop policy if exists messages_supprimer on public.messages;
+-- Dans une discussion privée, chacun ne supprime que ses propres messages.
 create policy messages_supprimer on public.messages for delete to authenticated
-  using (user_id = auth.uid () or public.est_dirigeant ());
+  using (user_id = auth.uid () or (public.est_dirigeant () and fil not like 'prive:%'));
 revoke update on public.messages from anon, authenticated;
 
 -- Entraînements : visibles dans la catégorie ; les coachs et les dirigeants les programment.
@@ -759,18 +839,49 @@ create policy annonces_gerer on public.annonces for all to authenticated
 revoke update on public.annonces from anon, authenticated;
 grant update (type, titre, texte, jusqu_au, active) on public.annonces to authenticated;
 
+-- Groupes de discussion : les administrateurs les créent, choisissent les membres et voient la liste de tous les groupes ;
+-- un membre voit ses groupes et qui en fait partie. Les messages d'un groupe : ses membres seulement (peut_lire_fil),
+-- un administrateur qui n'en est pas membre ne les lit pas.
+drop policy if exists groupes_lire on public.groupes;
+create policy groupes_lire on public.groupes for select to authenticated
+  using (public.est_admin () or public.dans_groupe ('groupe:' || id));
+drop policy if exists groupes_gerer on public.groupes;
+create policy groupes_gerer on public.groupes for all to authenticated
+  using (public.est_admin ()) with check (public.est_admin ());
+revoke update on public.groupes from anon, authenticated;
+grant update (nom, description) on public.groupes to authenticated;
+drop policy if exists groupe_membres_lire on public.groupe_membres;
+create policy groupe_membres_lire on public.groupe_membres for select to authenticated
+  using (public.est_admin () or public.dans_groupe ('groupe:' || groupe_id));
+drop policy if exists groupe_membres_gerer on public.groupe_membres;
+create policy groupe_membres_gerer on public.groupe_membres for all to authenticated
+  using (public.est_admin ()) with check (public.est_admin ());
+revoke update on public.groupe_membres from anon, authenticated;
+
+-- Blocages : chacun voit, ajoute et retire les siens ; personne d'autre ne les voit.
+drop policy if exists blocages_lire on public.blocages;
+create policy blocages_lire on public.blocages for select to authenticated
+  using (user_id = auth.uid ());
+drop policy if exists blocages_ajouter on public.blocages;
+create policy blocages_ajouter on public.blocages for insert to authenticated
+  with check (user_id = auth.uid () and public.est_valide ());
+drop policy if exists blocages_retirer on public.blocages;
+create policy blocages_retirer on public.blocages for delete to authenticated
+  using (user_id = auth.uid ());
+revoke update on public.blocages from anon, authenticated;
+
 grant execute on all functions in schema public to authenticated;
 
 -- Rien pour les visiteurs non connectés.
 revoke all on all tables in schema public from anon;
 
--- ---------- Temps réel (discussions, convocations, bénévoles, calendrier, entraînements) ----------
+-- ---------- Temps réel (discussions, groupes, convocations, bénévoles, calendrier, entraînements) ----------
 
 do $$
 declare
   t text;
 begin
-  foreach t in array array['messages', 'convocations', 'benevolat', 'matchs', 'entrainements', 'presences'] loop
+  foreach t in array array['messages', 'convocations', 'benevolat', 'matchs', 'entrainements', 'presences', 'groupes', 'groupe_membres'] loop
     begin
       execute format('alter publication supabase_realtime add table public.%I', t);
     exception when duplicate_object then null;

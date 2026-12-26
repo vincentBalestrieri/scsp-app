@@ -3,7 +3,7 @@
    Données et droits : Supabase (voir supabase/schema.sql). Aucun framework. */
 'use strict';
 (function () {
-  const VERSION = '1.1.0';
+  const VERSION = '1.2.0';
   const CFG = window.SCSP_CONFIG || {};
   const STADE = 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE';
   const root = document.getElementById('app');
@@ -143,6 +143,8 @@
     photo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
     galerie: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9.5" r="1.8"/><path d="M3 17l5-5 4 4 3-3 6 6"/></svg>',
     fermer: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+    cadenas: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
     annonce: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4a1 1 0 0 0 1 1h2l6 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/></svg>',
     prec: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
     suiv: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
@@ -241,6 +243,7 @@
   const S = {
     session: null, me: null, started: false,
     cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [], entr: [], pres: [], classements: [], coord: new Map(), annonces: [],
+    groupes: [], gm: [], bloques: new Set(), discSection: 'club', priveFiltre: '',
     msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(),
     photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     comptes: null, bureauFiltre: '', importPlan: null, retours: null, retoursVue: 'a-traiter', ideeDepuis: '',
@@ -283,7 +286,29 @@
   const catsMembre = () => ordreCats(new Set(adhDe(S.me.id).map((a) => a.categorie)));
   // Le droit communication ne donne pas les discussions des catégories (Vince, 26/12) : seulement Communication en plus.
   const fils = () => ['general', ...(isDir() ? ['bureau'] : []), ...(estComm() ? ['communication'] : []), ...catsMembre()];
-  const peutEcrire = (f) => f === 'general' || (f === 'bureau' ? isDir() : f === 'communication' ? estComm() : catsMembre().includes(f));
+  // Groupes (Vince, 26/12) : créés par les administrateurs, qui choisissent les membres. Discussion « groupe:<id> ».
+  const filGroupe = (id) => `groupe:${id}`;
+  const estGroupe = (f) => /^groupe:\d+$/.test(f || '');
+  const groupeDe = (f) => S.groupes.find((g) => filGroupe(g.id) === f) || null;
+  const membresGroupe = (id) => S.gm.filter((m) => String(m.groupe_id) === String(id)).map((m) => m.user_id);
+  const mesGroupes = () => S.groupes.filter((g) => S.gm.some((m) => String(m.groupe_id) === String(g.id) && m.user_id === S.me.id));
+  const filsGroupes = () => mesGroupes().map((g) => filGroupe(g.id));
+  // Messages privés (Vince, 26/12) : « prive:<id1>:<id2> », les deux comptes dans l'ordre. Lus par ces deux personnes seulement.
+  const estPrive = (f) => /^prive:[^:]+:[^:]+$/.test(f || '');
+  const filPrive = (autre) => `prive:${[S.me.id, autre].sort().join(':')}`;
+  const autreDuPrive = (f) => { const [, a, b] = f.split(':'); return a === S.me.id ? b : a; };
+  const dansPrive = (f) => estPrive(f) && filPrive(autreDuPrive(f)) === f && autreDuPrive(f) !== S.me.id;
+  const peutEcrirePrive = (f) => {
+    if (!dansPrive(f)) return false;
+    const p = S.profils.get(autreDuPrive(f));
+    return !!p && p.statut === 'valide' && !S.bloques.has(p.id);
+  };
+  // Mes discussions privées : celles qui ont au moins un message, la plus récente d'abord.
+  const filsPrives = () => Object.keys(S.last).filter(dansPrive).sort((a, b) => S.last[b].id - S.last[a].id);
+  const accesFil = (f) => fils().includes(f) || filsGroupes().includes(f) || dansPrive(f);
+  const sectionFil = (f) => (estGroupe(f) ? 'groupes' : estPrive(f) ? 'prives' : 'club');
+  const peutEcrire = (f) => (estGroupe(f) ? filsGroupes().includes(f) : estPrive(f) ? peutEcrirePrive(f)
+    : f === 'general' || (f === 'bureau' ? isDir() : f === 'communication' ? estComm() : catsMembre().includes(f)));
 
   const catNomFr = (id) => (S.cats.find((c) => c.id === id) || {}).nom || id || ''; // pour les messages postés
   const catNom = (id) => tr(catNomFr(id));
@@ -292,9 +317,15 @@
   const PETITS = new Set(['Foot Baby']);
   const petits = (id) => PETITS.has(id);
   const badgeVeille = (id) => (enVeille(id) ? ` <span class="badge gris">${tr('en veille')}</span>` : '');
-  const filNom = (f) => (f === 'general' ? tr('Général') : f === 'bureau' ? tr('Bureau') : f === 'communication' ? tr('Communication') : catNom(f));
-  const filAbrev = (f) => ({ general: tr('Tous'), bureau: tr('Bur'), communication: 'Com', Seniors: 'Sen', 'Seniors F': 'SenF', 'Foot Baby': 'Baby' }[f] || f);
   const nomComplet = (p) => (p ? `${p.prenom || ''} ${p.nom || ''}`.trim() : '') || tr('Sans nom');
+  const filNom = (f) => (estGroupe(f) ? (groupeDe(f) || {}).nom || tr('Groupe') : estPrive(f) ? nomDe(autreDuPrive(f))
+    : f === 'general' ? tr('Général') : f === 'bureau' ? tr('Bureau') : f === 'communication' ? tr('Communication') : catNom(f));
+  // Initiales : « Bénévoles buvette » donne BB, « Tournoi de Pâques » TP, « Nadia Roche » NR.
+  const PETITS_MOTS = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'et', 'd', 'l', 'à', 'au', 'aux', 'en', 'pour', 'the', 'of', 'and']);
+  const lettres = (t) => String(t || '').split(/[\s'’-]+/).filter((x) => /\p{L}|\d/u.test(x) && !PETITS_MOTS.has(x.toLowerCase()))
+    .slice(0, 2).map((x) => (x.match(/\p{L}|\d/u) || [''])[0]).join('').toUpperCase() || '?';
+  const filAbrev = (f) => (estGroupe(f) ? lettres(filNom(f)) : estPrive(f) ? lettres(filNom(f))
+    : { general: tr('Tous'), bureau: tr('Bur'), communication: 'Com', Seniors: 'Sen', 'Seniors F': 'SenF', 'Foot Baby': 'Baby' }[f] || f);
   const nomDe = (id) => { const p = S.profils.get(id); return p ? nomComplet(p) : tr('Ancien membre'); };
   const prenomDe = (id) => { const p = S.profils.get(id); return p ? p.prenom || nomComplet(p) : tr('Ancien membre'); };
   const nomJoueur = (j) => `${j.prenom || ''} ${j.nom || ''}`.trim();
@@ -441,6 +472,18 @@
     annonces: async () => {
       try { S.annonces = await q(sb.from('annonces').select('id,type,titre,texte,jusqu_au,active,cree_le').order('cree_le', { ascending: false })); } catch (e) { S.annonces = []; }
     },
+    // Groupes de discussion : les miens (tous pour les administrateurs) et leurs membres. Sans les tables, l'appli marche sans.
+    groupes: async () => {
+      try {
+        const [g, m] = await Promise.all([q(sb.from('groupes').select('id,nom,description,cree_le').order('nom')), q(sb.from('groupe_membres').select('groupe_id,user_id'))]);
+        S.groupes = g;
+        S.gm = m;
+      } catch (e) { S.groupes = []; S.gm = []; }
+    },
+    // Les personnes que j'ai bloquées (messages privés).
+    bloques: async () => {
+      try { S.bloques = new Set((await q(sb.from('blocages').select('bloque'))).map((b) => b.bloque)); } catch (e) { S.bloques = new Set(); }
+    },
     conv: async () => { S.conv = await q(sb.from('convocations').select('match_id,joueur_id,reponse,repondu_par,repondu_le')); },
     joueurs: async () => { S.joueurs = await q(sb.from('joueurs').select('id,categorie,prenom,nom,numero,poste,compte')); },
     resp: async () => { S.resp = await q(sb.from('responsables').select('joueur_id,user_id')); },
@@ -464,8 +507,16 @@
 
   async function loadAll() {
     await reload(...Object.keys(LOAD));
-    const rows = await q(sb.from('messages').select(COLS_MSG).order('id', { ascending: false }).limit(300));
-    initNonLus(rows);
+    // Les derniers messages de toutes mes discussions, plus ceux des groupes et des privés (pour ne pas les manquer
+    // quand le club est très bavard).
+    const derniers = (req) => q(req.order('id', { ascending: false }).limit(300)).catch(() => []);
+    const lots = await Promise.all([
+      q(sb.from('messages').select(COLS_MSG).order('id', { ascending: false }).limit(300)),
+      derniers(sb.from('messages').select(COLS_MSG).like('fil', 'groupe:%')),
+      derniers(sb.from('messages').select(COLS_MSG).like('fil', 'prive:%')),
+    ]);
+    const uniques = new Map(lots.flat().map((m) => [m.id, m]));
+    initNonLus([...uniques.values()].sort((a, b) => b.id - a.id));
     S.msgs = {};
     S.plus = {};
     S.galerie = {};
@@ -480,11 +531,14 @@
     S.last = {};
     S.unread = {};
     const lu = luGet();
+    const premier = !Object.keys(lu).length;
     for (const m of rows) {
       S.vus.add(m.id);
       if (!S.last[m.fil]) S.last[m.fil] = m;
     }
-    for (const f of Object.keys(S.last)) if (lu[f] == null) lu[f] = S.last[f].id; // premier lancement : tout est lu
+    // Premier lancement : tout est lu. Ensuite, une discussion encore jamais vue (un groupe où l'on vient d'entrer,
+    // un premier message privé reçu pendant que l'appli était fermée) a ses messages non lus.
+    for (const f of Object.keys(S.last)) if (lu[f] == null) lu[f] = premier ? S.last[f].id : 0;
     for (const m of rows) if (m.id > (lu[m.fil] || 0) && m.user_id !== S.me.id) S.unread[m.fil] = (S.unread[m.fil] || 0) + 1;
     luSet(lu);
     majPastilles();
@@ -496,9 +550,14 @@
     S.unread[fil] = 0;
     majPastilles();
   }
+  // Messages non lus d'une section des discussions (club, groupes, privés), ou de toutes.
+  function nonLus(section) {
+    if (!S.me) return 0;
+    const mes = new Set([...fils(), ...filsGroupes()]);
+    return Object.entries(S.unread).reduce((n, [f, v]) => n + ((mes.has(f) || dansPrive(f)) && (!section || sectionFil(f) === section) ? v : 0), 0);
+  }
   function majPastilles() {
-    const mes = new Set(S.me ? fils() : []);
-    const total = Object.entries(S.unread).reduce((n, [f, v]) => n + (mes.has(f) ? v : 0), 0);
+    const total = nonLus();
     const p = document.getElementById('pastille');
     if (p) { p.hidden = !total; p.textContent = total > 99 ? '99+' : String(total); }
     try {
@@ -514,7 +573,11 @@
     if (!S.last[m.fil] || S.last[m.fil].id < m.id) S.last[m.fil] = m;
     const regarde = filOuvert() === m.fil && !document.hidden;
     if (regarde || m.user_id === S.me.id) marquerLu(m.fil);
-    else if (direct) { S.unread[m.fil] = (S.unread[m.fil] || 0) + 1; majPastilles(); }
+    else if (direct) {
+      S.unread[m.fil] = (S.unread[m.fil] || 0) + 1;
+      majPastilles();
+      if (dansPrive(m.fil) && !document.hidden) toast(tr('Message privé de {p}', { p: prenomDe(m.user_id) }));
+    }
     if (m.photo && S.galerie[m.fil] && !S.galerie[m.fil].liste.some((x) => x.id === m.id)) {
       S.galerie[m.fil].liste.unshift(m);
       if (route().nom === 'photos' && route().a === m.fil) planifierRendu();
@@ -599,6 +662,8 @@
         if (p.eventType === 'INSERT') ajouterMessage(p.new, true);
         else if (p.eventType === 'DELETE' && p.old) retirerMessage(p.old.id);
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'groupes' }, () => resync('groupes'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'groupe_membres' }, () => resync('groupes'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'convocations' }, (p) => {
         const cle = (c) => `${c.match_id}|${c.joueur_id}`;
         if (p.eventType === 'DELETE') {
@@ -690,6 +755,7 @@
     Object.assign(S, {
       session: null, me: null, started: false, cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [],
       joueurs: [], resp: [], entr: [], pres: [], msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(), comptes: null, importPlan: null, retours: null, annonces: [],
+      groupes: [], gm: [], bloques: new Set(), discSection: 'club', priveFiltre: '',
       cal: { mode: 'avenir', filtre: null, type: 'tout' }, photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     });
     fermerPhoto();
@@ -789,7 +855,11 @@
   const ROUTES = {
     accueil: { onglet: 'accueil', vue: vueAccueil },
     discussions: { onglet: 'discussions', vue: vueDiscussions },
-    fil: { onglet: 'discussions', retour: '#/discussions', vue: vueFil, chat: true },
+    fil: { onglet: 'discussions', retour: 'section-fil', vue: vueFil, chat: true },
+    'nouveau-prive': { onglet: 'discussions', retour: '#/discussions/prives', vue: vueNouveauPrive },
+    groupe: { onglet: 'discussions', retour: 'groupe-fil', vue: vueGroupe },
+    'gestion-groupes': { onglet: 'bureau', retour: '#/bureau', vue: vueGestionGroupes },
+    'groupe-form': { onglet: 'bureau', retour: '#/gestion-groupes', vue: vueFormGroupe, form: true },
     photos: { onglet: 'discussions', retour: 'fil', vue: vuePhotos },
     calendrier: { onglet: 'calendrier', vue: vueCalendrier },
     seance: { onglet: 'calendrier', retour: '#/calendrier', vue: vueSeance },
@@ -853,7 +923,8 @@
     const back = root.querySelector('.back');
     back.hidden = !def.retour;
     back.dataset.href = def.retour === 'match' ? `#/match/${enc(r.a || '')}` : def.retour === 'seance' ? `#/seance/${enc(r.a || '')}`
-      : def.retour === 'fil' ? `#/fil/${enc(r.a || '')}` : def.retour || '';
+      : def.retour === 'fil' ? `#/fil/${enc(r.a || '')}` : def.retour === 'section-fil' ? `#/discussions/${sectionFil(r.a)}`
+      : def.retour === 'groupe-fil' ? (filsGroupes().includes(filGroupe(r.a)) ? `#/fil/${enc(filGroupe(r.a))}` : '#/gestion-groupes') : def.retour || '';
     const action = document.getElementById('action-haut');
     action.hidden = !out.action;
     if (out.action) { action.href = out.action.href; action.setAttribute('aria-label', out.action.label); action.title = out.action.label; action.innerHTML = out.action.icone; }
@@ -1159,35 +1230,104 @@
   }
   const etatReponse = (r) => tr(r === 'present' ? 'Présent' : r === 'absent' ? 'Absent' : 'Sans réponse');
 
-  /* ---------- Discussions ---------- */
-  function vueDiscussions() {
-    const lignes = fils().map((f) => {
-      const last = S.last[f];
-      const n = S.unread[f] || 0;
-      const contenu = last && last.photo ? `📷 ${tr('Photo')}${last.texte ? ` · ${last.texte}` : ''}` : last ? last.texte : '';
-      const apercu = last ? esc(`${last.user_id === S.me.id ? tr('Vous') : prenomDe(last.user_id)} : ${contenu.slice(0, 90)}`) : `<span class="discret">${tr('Aucun message')}</span>`;
-      return `<a class="fil-ligne" href="#/fil/${enc(f)}">
-        <div class="fil-avatar${f === 'general' ? ' gen' : f === 'bureau' ? ' bur' : f === 'communication' ? ' com' : ''}">${esc(filAbrev(f))}</div>
-        <div class="fil-corps"><div class="fil-nom">${esc(filNom(f))}${badgeVeille(f)}</div><div class="fil-dernier">${apercu}</div></div>
-        <div class="fil-droite">${last ? `<span class="fil-heure">${esc(quand(last.cree_le))}</span>` : ''}${n ? `<b class="pastille">${n > 99 ? '99+' : n}</b>` : ''}</div></a>`;
-    }).join('');
-    return {
-      titre: tr('Discussions'),
-      html: `<section class="carte liste-fils">${lignes}</section>
-        <p class="discret centre">${tr('Chaque catégorie a sa discussion : seuls ses joueurs, parents et coachs la voient, photos comprises.')}</p>`,
+  /* ---------- Discussions ----------
+     Trois sections (Vince, 26/12) : Club (Général, Bureau, Communication, catégories), Groupes (créés par les administrateurs)
+     et Privés (une discussion avec la personne de son choix). */
+  function ligneFil(f, avatar) {
+    const last = S.last[f];
+    const n = S.unread[f] || 0;
+    const contenu = last && last.photo ? `📷 ${tr('Photo')}${last.texte ? ` · ${last.texte}` : ''}` : last ? last.texte : '';
+    const qui = last ? (last.user_id === S.me.id ? tr('Vous') : estPrive(f) ? '' : prenomDe(last.user_id)) : '';
+    const apercu = last ? esc(`${qui ? `${qui} : ` : ''}${contenu.slice(0, 90)}`) : `<span class="discret">${tr('Aucun message')}</span>`;
+    return `<a class="fil-ligne" href="#/fil/${enc(f)}">
+      <div class="fil-avatar${avatar ? ` ${avatar}` : ''}">${esc(filAbrev(f))}</div>
+      <div class="fil-corps"><div class="fil-nom">${esc(filNom(f))}${estGroupe(f) || estPrive(f) ? '' : badgeVeille(f)}</div><div class="fil-dernier">${apercu}</div></div>
+      <div class="fil-droite">${last ? `<span class="fil-heure">${esc(quand(last.cree_le))}</span>` : ''}${n ? `<b class="pastille">${n > 99 ? '99+' : n}</b>` : ''}</div></a>`;
+  }
+  const recents = (liste) => liste.slice().sort((a, b) => ((S.last[b] || {}).id || 0) - ((S.last[a] || {}).id || 0) || fr(filNom(a), filNom(b)));
+
+  function vueDiscussions(r) {
+    const section = ['club', 'groupes', 'prives'].includes(r.a) ? r.a : S.discSection;
+    S.discSection = section;
+    const onglet = (id, label) => {
+      const n = nonLus(id);
+      return `<a href="#/discussions/${id}" class="${section === id ? 'on' : ''}"${section === id ? ' aria-current="page"' : ''}>${label}${n ? ` <b class="pastille">${n > 99 ? '99+' : n}</b>` : ''}</a>`;
     };
+    let h = `<nav class="segment sections-disc">${onglet('club', tr('Club'))}${onglet('groupes', tr('Groupes'))}${onglet('prives', tr('Privés'))}</nav>`;
+    if (section === 'groupes') {
+      const liste = recents(filsGroupes());
+      if (isAdmin()) {
+        h += `<div class="boutons haut-disc"><a class="btn petit" href="#/groupe-form">${IC.plus} ${tr('Nouveau groupe')}</a><a class="btn petit sec" href="#/gestion-groupes">${tr('Tous les groupes')} (${S.groupes.length})</a></div>`;
+      }
+      h += liste.length ? `<section class="carte liste-fils">${liste.map((f) => ligneFil(f, 'grp')).join('')}</section>`
+        : `<div class="vide">${tr("Vous n'êtes dans aucun groupe pour le moment.")}</div>`;
+      h += `<p class="discret centre">${tr('Les administrateurs créent les groupes et choisissent leurs membres. Seuls les membres d\'un groupe lisent sa discussion.')}</p>`;
+    } else if (section === 'prives') {
+      const liste = filsPrives();
+      h += `<div class="boutons haut-disc"><a class="btn petit" href="#/nouveau-prive">${IC.plus} ${tr('Nouveau message')}</a></div>`;
+      h += liste.length ? `<section class="carte liste-fils">${liste.map((f) => ligneFil(f, 'prv')).join('')}</section>`
+        : `<div class="vide">${tr('Aucune discussion privée pour le moment.')}<br>${tr('Écrivez à la personne de votre choix avec « Nouveau message ».')}</div>`;
+      h += `<p class="discret centre">${tr("Une discussion privée n'est lue que par vous deux, pas même par les administrateurs.")}</p>`;
+    } else {
+      h += `<section class="carte liste-fils">${fils().map((f) => ligneFil(f, f === 'general' ? 'gen' : f === 'bureau' ? 'bur' : f === 'communication' ? 'com' : '')).join('')}</section>
+        <p class="discret centre">${tr('Chaque catégorie a sa discussion : seuls ses joueurs, parents et coachs la voient, photos comprises.')}</p>`;
+    }
+    return { titre: tr('Discussions'), html: h };
+  }
+
+  // Nouveau message privé : choisir la personne parmi les membres validés du club.
+  function listePriveHtml() {
+    const f = S.priveFiltre.trim().toLowerCase();
+    const liste = comptesValides().filter((p) => p.id !== S.me.id)
+      .map((p) => ({ p, infos: rolesTexte(p.id) }))
+      .filter(({ p, infos }) => !f || `${nomComplet(p)} ${infos}`.toLowerCase().includes(f));
+    return liste.map(({ p, infos }) => `<li><a href="#/fil/${enc(filPrive(p.id))}"><span class="fil-avatar prv petit">${esc(lettres(nomComplet(p)))}</span>
+      <span class="nom">${esc(nomComplet(p))}${S.bloques.has(p.id) ? ` <span class="badge gris">${tr('bloqué')}</span>` : ''}<small>${esc(infos || tr('Membre du club'))}</small></span></a></li>`).join('')
+      || `<li><div class="ligne discret">${tr('Aucun membre trouvé.')}</div></li>`;
+  }
+  function vueNouveauPrive() {
+    const h = `<section class="carte"><p class="discret">${tr("Choisissez la personne à qui écrire. Seuls vous deux lirez la discussion.")}</p>
+      <input type="search" placeholder="${tr('Rechercher un nom, une catégorie, « coach »…')}" data-input="prive-filtre" value="${esc(S.priveFiltre)}" aria-label="${tr('Rechercher')}">
+      <ul class="liste choix-prive" id="liste-prive">${listePriveHtml()}</ul></section>`;
+    return { titre: tr('Nouveau message'), html: h };
+  }
+
+  // Bandeau en haut d'une discussion de groupe ou privée.
+  function enteteFil(fil) {
+    if (estGroupe(fil)) {
+      const g = groupeDe(fil);
+      const n = g ? membresGroupe(g.id).length : 0;
+      return `<a class="fil-info" href="#/groupe/${g ? g.id : ''}">${IC.team}<span>${g && g.description ? `${esc(g.description)} · ` : ''}${pluriel(n, 'membre')}</span><b>${tr('Voir')}</b></a>`;
+    }
+    if (estPrive(fil)) {
+      const autre = autreDuPrive(fil);
+      const bloque = S.bloques.has(autre);
+      return `<div class="fil-info">${IC.cadenas}<span>${tr('Discussion privée : vous deux seulement.')}</span>
+        <button type="button" class="lien" data-act="${bloque ? 'debloquer' : 'bloquer'}" data-id="${esc(autre)}">${tr(bloque ? 'Débloquer' : 'Bloquer')}</button></div>`;
+    }
+    return '';
+  }
+  function texteLectureSeule(fil) {
+    if (estPrive(fil)) {
+      const autre = autreDuPrive(fil);
+      const p = S.profils.get(autre);
+      if (S.bloques.has(autre)) return tr('Vous avez bloqué {p} : débloquez cette personne pour lui écrire.', { p: esc(nomDe(autre)) });
+      if (!p || p.statut !== 'valide') return tr("Cette personne n'a plus accès à l'appli.");
+    }
+    return tr('Vous ne pouvez pas écrire dans cette discussion.');
   }
 
   function vueFil(r) {
     const fil = r.a;
-    if (!fils().includes(fil)) return { titre: tr('Discussion'), html: `<div class="vide">${tr("Vous n'avez pas accès à cette discussion.")}</div>` };
+    if (!accesFil(fil)) return { titre: tr('Discussion'), html: `<div class="vide">${tr("Vous n'avez pas accès à cette discussion.")}</div>` };
+    S.discSection = sectionFil(fil);
     if (!S.msgs[fil]) chargerFil(fil);
     if (S.envoi.fil !== fil) S.envoi = { fil, liste: [] };
     return {
       titre: filNom(fil),
       action: { href: `#/photos/${enc(fil)}`, label: tr('Photos de la discussion'), icone: IC.galerie },
-      html: `<div class="fil" id="fil" data-fil="${esc(fil)}">${S.msgs[fil] ? filHtml(fil) : `<div class="vide">${tr('Chargement…')}</div>`}</div>
-        ${!peutEcrire(fil) ? `<p class="lecture-seule">${tr('Vous ne pouvez pas écrire dans cette discussion.')}</p>` : `<form class="saisie" data-form="message" autocomplete="off">
+      html: `${enteteFil(fil)}<div class="fil" id="fil" data-fil="${esc(fil)}">${S.msgs[fil] ? filHtml(fil) : `<div class="vide">${tr('Chargement…')}</div>`}</div>
+        ${!peutEcrire(fil) ? `<p class="lecture-seule">${texteLectureSeule(fil)}</p>` : `<form class="saisie" data-form="message" autocomplete="off">
           <div class="a-envoyer" id="a-envoyer"${S.envoi.liste.length ? '' : ' hidden'}>${aEnvoyerHtml()}</div>
           <div class="saisie-ligne">
             <label class="ic joindre" title="${tr('Ajouter des photos')}">${IC.photo}<input type="file" accept="image/*" multiple data-change="photo-choisie" aria-label="${tr('Ajouter des photos')}"></label>
@@ -1208,9 +1348,9 @@
       const j = dateStr(new Date(m.cree_le));
       if (j !== jour) { jour = j; h += `<div class="sep-jour">${esc(jourLong(j))}</div>`; }
       const moi = m.user_id === S.me.id;
-      const peut = moi || isDir();
+      const peut = moi || (isDir() && !estPrive(fil)); // en privé, chacun ne supprime que ses messages
       h += `<div class="bulle${moi ? ' moi' : ''}${m.photo ? ' a-photo' : ''}"${peut ? ' data-act="bulle"' : ''}>
-        ${moi ? '' : `<div class="auteur">${esc(nomDe(m.user_id))}</div>`}
+        ${moi || estPrive(fil) ? '' : `<div class="auteur">${esc(nomDe(m.user_id))}</div>`}
         ${m.photo ? vignetteHtml(m, 'bulle-photo') : ''}
         ${m.texte ? `<div class="texte">${linkify(esc(m.texte))}</div>` : ''}
         <div class="heure">${heureIso(m.cree_le)}</div>
@@ -1316,7 +1456,7 @@
   }
   function vuePhotos(r) {
     const fil = r.a;
-    if (!fils().includes(fil)) return { titre: tr('Photos'), html: `<div class="vide">${tr("Vous n'avez pas accès à ces photos.")}</div>` };
+    if (!accesFil(fil)) return { titre: tr('Photos'), html: `<div class="vide">${tr("Vous n'avez pas accès à ces photos.")}</div>` };
     const g = S.galerie[fil];
     if (!g) { S.galerie[fil] = { liste: [], plus: false, charge: false }; chargerGalerie(fil); }
     let h = `<p class="discret">${tr('Photos envoyées dans la discussion {f}. Seuls ses membres les voient.', { f: esc(filNom(fil)) })}</p>`;
@@ -1810,6 +1950,7 @@
     if (isAdmin()) {
       const n = annoncesEnCours().length;
       h += `<a class="carte retours-lien" href="#/gestion-annonces"><span class="ri ri-annonce">${IC.annonce}</span><span class="nom"><b>${tr("Annonces à l'ouverture")}</b><small>${n ? tr('{n} en cours', { n: pluriel(n, 'annonce') }) : tr('Aucune en cours')}</small></span></a>`;
+      h += `<a class="carte retours-lien" href="#/gestion-groupes"><span class="ri ri-groupe">${IC.team}</span><span class="nom"><b>${tr('Groupes de discussion')}</b><small>${S.groupes.length ? pluriel(S.groupes.length, 'groupe') : tr('Aucun groupe')} · ${tr('créer un groupe et choisir ses membres')}</small></span></a>`;
     }
     if (attente.length) {
       h += `<h3 class="titre-section">${tr('Comptes à valider')} (${attente.length})</h3>`;
@@ -1921,6 +2062,71 @@
       <p class="discret petit-aide">${tr(a ? "Ceux qui l'ont déjà vue ne la reverront pas à l'ouverture : elle reste dans « Annonces » de leur profil." : "Elle s'affichera une fois à chaque membre, à sa prochaine ouverture de l'appli.")}</p>
       <button class="btn plein">${tr(a ? 'Enregistrer' : "Publier l'annonce")}</button></form>`;
     return { titre: tr(a ? "Modifier l'annonce" : 'Nouvelle annonce'), html: h };
+  }
+
+  /* ---------- Groupes de discussion (Vince, 26/12) ----------
+     Créés par les administrateurs (onglet Discussions > Groupes, ou Bureau). Les membres d'un groupe voient qui en fait partie ;
+     un administrateur qui n'en est pas membre gère le groupe mais ne lit pas sa discussion. */
+  const membresTries = (id) => membresGroupe(id).map((u) => ({ id: u, nom: nomDe(u) })).sort((a, b) => fr(a.nom, b.nom));
+
+  function vueGroupe(r) {
+    const g = S.groupes.find((x) => String(x.id) === String(r.a));
+    if (!g) return { titre: tr('Groupe'), html: `<div class="vide">${tr('Groupe introuvable.')}</div>` };
+    const membres = membresTries(g.id);
+    const dedans = filsGroupes().includes(filGroupe(g.id));
+    let h = `<section class="carte">${g.description ? `<p>${esc(g.description)}</p>` : ''}
+      <p class="discret">${tr('Créé le {d}', { d: esc(fDate.format(new Date(g.cree_le))) })} · ${pluriel(membres.length, 'membre')}</p>
+      <div class="boutons">${dedans ? `<a class="btn" href="#/fil/${enc(filGroupe(g.id))}">${tr('Ouvrir la discussion')}</a>` : ''}
+      ${isAdmin() ? `<a class="btn sec" href="#/groupe-form/${g.id}">${tr('Modifier le groupe')}</a>` : ''}</div>
+      ${!dedans && isAdmin() ? `<p class="discret">${tr("Vous n'êtes pas membre de ce groupe : vous le gérez, mais vous ne lisez pas sa discussion.")}</p>` : ''}</section>`;
+    h += `<h3 class="titre-section">${tr('Membres')} (${membres.length})</h3><section class="carte"><ul class="liste">${membres.map((m) => `<li><div class="ligne">
+      <span class="fil-avatar prv petit">${esc(lettres(m.nom))}</span><span class="nom">${esc(m.nom)}${m.id === S.me.id ? ` <span class="badge gris">${tr('vous')}</span>` : ''}<small>${esc(rolesTexte(m.id))}</small></span>
+      ${m.id !== S.me.id && S.profils.has(m.id) ? `<a class="lien" href="#/fil/${enc(filPrive(m.id))}">${tr('Écrire')}</a>` : ''}</div></li>`).join('')
+      || `<li><div class="ligne discret">${tr('Aucun membre.')}</div></li>`}</ul></section>`;
+    return { titre: g.nom, html: h };
+  }
+
+  function vueGestionGroupes() {
+    if (!isAdmin()) return { titre: tr('Groupes de discussion'), html: `<div class="vide">${tr('Réservé aux administrateurs.')}</div>` };
+    let h = `<section class="carte"><p class="discret">${tr("Un groupe a sa propre discussion, en plus de celles du club : bénévoles, éducateurs, organisation d'un tournoi… Vous choisissez ses membres ; eux seuls la lisent.")}</p>
+      <a class="btn" href="#/groupe-form">${IC.plus} ${tr('Nouveau groupe')}</a></section>`;
+    h += S.groupes.length ? `<section class="carte"><ul class="liste">${S.groupes.slice().sort((a, b) => fr(a.nom, b.nom)).map((g) => {
+      const n = membresGroupe(g.id).length;
+      const dedans = filsGroupes().includes(filGroupe(g.id));
+      return `<li><div class="ligne"><span class="fil-avatar grp petit">${esc(lettres(g.nom))}</span>
+        <a class="nom" href="#/groupe/${g.id}">${esc(g.nom)}<small>${pluriel(n, 'membre')}${dedans ? '' : ` · ${tr('vous n\'en êtes pas membre')}`}</small></a>
+        <a class="lien" href="#/groupe-form/${g.id}">${tr('Modifier')}</a>
+        <button type="button" class="lien danger" data-act="groupe-suppr" data-id="${g.id}">${tr('Supprimer')}</button></div></li>`;
+    }).join('')}</ul></section>` : `<div class="vide">${tr('Aucun groupe pour le moment.')}</div>`;
+    return { titre: tr('Groupes de discussion'), html: h };
+  }
+
+  function vueFormGroupe(r) {
+    if (!isAdmin()) return { titre: tr('Groupe'), html: `<div class="vide">${tr('Réservé aux administrateurs.')}</div>` };
+    const g = r.a ? S.groupes.find((x) => String(x.id) === String(r.a)) : null;
+    if (r.a && !g) return { titre: tr('Groupe'), html: `<div class="vide">${tr('Groupe introuvable.')}</div>` };
+    const dedans = new Set(g ? membresGroupe(g.id) : [S.me.id]);
+    const gens = comptesValides();
+    // Les anciens membres dont le compte n'est plus validé restent dans la liste, pour pouvoir les retirer.
+    for (const u of dedans) if (!gens.some((p) => p.id === u) && S.profils.has(u)) gens.push(S.profils.get(u));
+    const h = `<form class="carte" data-form="groupe" data-id="${g ? g.id : ''}">
+      <label class="champ"><span>${tr('Nom du groupe')}</span><input name="nom" required maxlength="60" value="${esc(g ? g.nom : '')}" placeholder="${tr('Ex. : Bénévoles buvette')}"></label>
+      <label class="champ"><span>${tr('Description (facultatif)')}</span><input name="description" maxlength="300" value="${esc(g ? g.description : '')}" placeholder="${tr('Ex. : Organisation de la buvette les jours de match')}"></label>
+      <div class="champ"><span>${tr('Membres')} · <b id="groupe-compte">${pluriel(dedans.size, 'membre')}</b></span>
+        <input type="search" placeholder="${tr('Rechercher un nom, une catégorie, « coach »…')}" data-input="groupe-filtre" aria-label="${tr('Rechercher')}">
+        <div class="boutons"><button type="button" class="btn petit sec" data-act="groupe-cocher" data-val="1">${tr('Cocher les personnes affichées')}</button><button type="button" class="btn petit sec" data-act="groupe-cocher" data-val="">${tr('Décocher les personnes affichées')}</button></div>
+        <ul class="liste choix-membres" id="choix-membres">${gens.map((p) => {
+          const infos = rolesTexte(p.id);
+          return `<li data-cherche="${esc(`${nomComplet(p)} ${infos}`.toLowerCase())}"><label class="coche"><input type="checkbox" name="membre" value="${esc(p.id)}"${dedans.has(p.id) ? ' checked' : ''} data-change="groupe-membre">
+            <span>${esc(nomComplet(p))}${p.id === S.me.id ? ` <span class="badge gris">${tr('vous')}</span>` : ''}<small>${esc(infos || tr('Membre du club'))}</small></span></label></li>`;
+        }).join('')}</ul></div>
+      <button class="btn plein">${tr(g ? 'Enregistrer' : 'Créer le groupe')}</button></form>`;
+    return { titre: tr(g ? 'Modifier le groupe' : 'Nouveau groupe'), html: h };
+  }
+  function majCompteGroupe() {
+    const n = document.querySelectorAll('#choix-membres input[name="membre"]:checked').length;
+    const b = document.getElementById('groupe-compte');
+    if (b) b.textContent = pluriel(n, 'membre');
   }
 
   /* ---------- Idées et problèmes (bulle 💡) ---------- */
@@ -2157,7 +2363,7 @@
       <label class="champ"><span>${tr('Nouveau mot de passe (8 caractères minimum)')}</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
       <button class="btn sec">${tr('Changer')}</button></form>
       <section class="carte"><h3>${tr('Mes données')}</h3>
-      <p class="discret">${tr("Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Votre téléphone, si vous le donnez, est visible des dirigeants et des coachs de vos catégories (et des membres de vos équipes si vous êtes coach). Les discussions d'une catégorie ne sont lues que par ses membres. Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.")}</p>
+      <p class="discret">${tr("Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Votre téléphone, si vous le donnez, est visible des dirigeants et des coachs de vos catégories (et des membres de vos équipes si vous êtes coach). Les discussions d'une catégorie ou d'un groupe ne sont lues que par leurs membres, et une discussion privée seulement par vous deux (pas même par les administrateurs). Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.")}</p>
       <div class="boutons"><button class="btn sec" data-act="deconnexion">${tr('Se déconnecter')}</button><button class="btn danger" data-act="suppr-compte">${tr('Supprimer mon compte')}</button></div></section>
       <p class="version">${tr('Appli SCSP')} v${VERSION} · Ensemble, tout devient possible</p>`;
     return { titre: tr('Mon profil'), html: h };
@@ -2268,6 +2474,34 @@
       await q(sb.from('annonces').delete().eq('id', el.dataset.id));
       await reload('annonces');
       toast('Supprimé');
+      rendu();
+    }),
+    // Groupes de discussion (administrateurs).
+    'groupe-suppr': (el) => run(el, async () => {
+      const g = S.groupes.find((x) => String(x.id) === el.dataset.id);
+      if (!g || !demander(tr('Supprimer le groupe « {g} » et toute sa discussion ?', { g: g.nom }))) return;
+      await q(sb.from('groupes').delete().eq('id', g.id));
+      await reload('groupes');
+      toast('Groupe supprimé');
+      if (route().nom === 'gestion-groupes') rendu(); else location.hash = '#/gestion-groupes';
+    }),
+    'groupe-cocher': (el) => {
+      const val = el.dataset.val === '1';
+      document.querySelectorAll('#choix-membres li:not([hidden]) input[name="membre"]').forEach((c) => { c.checked = val; });
+      majCompteGroupe();
+    },
+    // Messages privés : bloquer ou débloquer quelqu'un.
+    bloquer: (el) => run(el, async () => {
+      if (!demander(tr('Bloquer {p} ? Vous ne pourrez plus vous écrire en privé tant que vous ne la débloquez pas. Cette personne n\'est pas prévenue.', { p: nomDe(el.dataset.id) }))) return;
+      await q(sb.from('blocages').insert({ bloque: el.dataset.id }));
+      await reload('bloques');
+      toast('Personne bloquée');
+      rendu();
+    }),
+    debloquer: (el) => run(el, async () => {
+      await q(sb.from('blocages').delete().eq('bloque', el.dataset.id));
+      await reload('bloques');
+      toast('Personne débloquée');
       rendu();
     }),
     'retour-traite': (el) => run(el, async () => {
@@ -2499,6 +2733,26 @@
         location.hash = '#/gestion-annonces';
       });
     },
+    groupe: (f) => {
+      const e = f.elements;
+      const row = { nom: e.nom.value.trim(), description: e.description.value.trim() };
+      if (!row.nom) { toast('Donnez un nom au groupe', 'err'); return; }
+      const voulus = new Set([...f.querySelectorAll('input[name="membre"]:checked')].map((c) => c.value));
+      if (!voulus.size) { toast('Cochez au moins une personne', 'err'); return; }
+      busy(f, async () => {
+        let id = f.dataset.id;
+        if (id) await q(sb.from('groupes').update(row).eq('id', id).select('id').single());
+        else id = (await q(sb.from('groupes').insert(row).select('id').single())).id;
+        const avant = new Set(membresGroupe(id));
+        const partis = [...avant].filter((u) => !voulus.has(u));
+        const nouveaux = [...voulus].filter((u) => !avant.has(u));
+        if (partis.length) await q(sb.from('groupe_membres').delete().eq('groupe_id', id).in('user_id', partis));
+        if (nouveaux.length) await q(sb.from('groupe_membres').insert(nouveaux.map((u) => ({ groupe_id: id, user_id: u }))));
+        await reload('groupes');
+        toast(f.dataset.id ? 'Groupe enregistré' : 'Groupe créé : ses membres le trouvent dans Discussions > Groupes');
+        location.hash = voulus.has(S.me.id) ? `#/fil/${enc(filGroupe(id))}` : '#/gestion-groupes';
+      });
+    },
     idee: (f) => {
       const texte = f.elements.texte.value.trim();
       if (!texte) { toast('Écrivez votre message', 'err'); return; }
@@ -2547,6 +2801,13 @@
       const photos = S.envoi.fil === fil ? S.envoi.liste.slice() : [];
       if (!boite || (!texte && !photos.length)) return;
       busy(f, async () => {
+        try { await envoyer(); } catch (e) {
+          // Message privé refusé par la base : l'autre personne vous a bloqué ou n'a plus de compte validé.
+          if (estPrive(fil) && String(e && e.code) === '42501') throw new Error(tr('Cette personne ne peut pas recevoir vos messages privés.'));
+          throw e;
+        }
+      });
+      async function envoyer() {
         if (!photos.length) {
           const m = await q(sb.from('messages').insert({ fil, texte }).select(COLS_MSG).single());
           ta.value = '';
@@ -2573,7 +2834,7 @@
           majAEnvoyer();
           ajouterMessage(m, false);
         }
-      });
+      }
     },
     convoquer: (f) => {
       const m = parId(S.matchs, f.dataset.id);
@@ -2745,6 +3006,7 @@
 
   const CHG = {
     'cal-filtre': (el) => { S.cal.filtre = el.value; rendu(); },
+    'groupe-membre': () => majCompteGroupe(),
     'photo-choisie': async (el) => {
       const fichiers = [...(el.files || [])];
       el.value = '';
@@ -2811,6 +3073,16 @@
       S.bureauFiltre = t.value;
       const box = document.getElementById('liste-comptes');
       if (box) box.innerHTML = listeComptesHtml();
+    }
+    if (t.dataset.input === 'prive-filtre') {
+      S.priveFiltre = t.value;
+      const box = document.getElementById('liste-prive');
+      if (box) box.innerHTML = listePriveHtml();
+    }
+    // Formulaire d'un groupe : on masque les personnes qui ne correspondent pas (les cases cochées restent cochées).
+    if (t.dataset.input === 'groupe-filtre') {
+      const f = t.value.trim().toLowerCase();
+      document.querySelectorAll('#choix-membres li').forEach((li) => { li.hidden = !!f && !li.dataset.cherche.includes(f); });
     }
   });
   document.addEventListener('keydown', (e) => {

@@ -300,6 +300,28 @@ ul.noms li .lien { font-size: .85rem; margin-left: .3rem; }
 .fil-avatar.gen { background: var(--rouge); border-color: var(--rouge); }
 .fil-avatar.bur { background: #2e2e35; border-color: #2e2e35; }
 .fil-avatar.com { background: #7a0f1f; border-color: #7a0f1f; }
+/* Groupes et discussions privées (Vince, 26/12) */
+.fil-avatar.grp { background: var(--carte-2); border-color: var(--accent); color: var(--texte); border-radius: 14px; }
+.fil-avatar.prv { background: var(--carte-2); border-color: var(--bord); color: var(--texte); font-family: inherit; font-weight: 700; font-size: .95rem; }
+.fil-avatar.petit { width: 36px; height: 36px; font-size: .8rem; }
+.fil-avatar.grp.petit { border-radius: 11px; }
+.sections-disc a { flex: 1; display: flex; align-items: center; justify-content: center; gap: .35rem; padding: .45rem; border-radius: 9px; font-weight: 650; color: var(--texte-2); text-align: center; }
+.sections-disc a.on { background: var(--puce-on); color: var(--puce-on-texte); }
+.sections-disc .pastille { min-width: 18px; height: 18px; font-size: .68rem; }
+.haut-disc { margin: 0 0 .6rem; }
+.btn svg { width: 18px; height: 18px; vertical-align: -3px; }
+.fil-info { display: flex; align-items: center; gap: .55rem; max-width: 720px; margin: 0 auto; padding: .55rem .9rem; font-size: .84rem; color: var(--texte-2); border-bottom: 1px solid var(--ligne); background: var(--carte); }
+.fil-info svg { width: 18px; height: 18px; flex: none; color: var(--accent); }
+.fil-info span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fil-info b, .fil-info .lien { flex: none; font-size: .84rem; color: var(--accent); }
+.choix-prive li > a { padding: .55rem 0; }
+.choix-prive .nom small, .choix-membres small, ul.liste .nom small { display: block; }
+.choix-membres { max-height: 55vh; overflow-y: auto; margin-top: .4rem; }
+.choix-membres li[hidden] { display: none; }
+.choix-membres .coche { margin: .5rem 0; }
+.choix-membres .coche small { color: var(--discret); font-size: .8rem; }
+.lien.danger { color: var(--accent); }
+.retours-lien .ri.ri-groupe { color: var(--accent); }
 .fil-corps { flex: 1; min-width: 0; }
 .fil-nom { font-weight: 700; }
 .fil-dernier { color: var(--discret); font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
