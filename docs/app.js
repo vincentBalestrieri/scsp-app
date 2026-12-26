@@ -243,7 +243,7 @@
   const S = {
     session: null, me: null, started: false,
     cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [], joueurs: [], resp: [], entr: [], pres: [], classements: [], coord: new Map(), annonces: [],
-    groupes: [], gm: [], bloques: new Set(), discSection: 'club', priveFiltre: '',
+    groupes: [], gm: [], bloques: new Set(), eff: {}, discSection: 'club', priveFiltre: '',
     msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(),
     photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     comptes: null, bureauFiltre: '', importPlan: null, retours: null, retoursVue: 'a-traiter', ideeDepuis: '',
@@ -484,6 +484,10 @@
     bloques: async () => {
       try { S.bloques = new Set((await q(sb.from('blocages').select('bloque'))).map((b) => b.bloque)); } catch (e) { S.bloques = new Set(); }
     },
+    // Discussions privées que j'ai supprimées : leurs messages jusqu'à jusqu_a ne s'affichent plus chez moi.
+    eff: async () => {
+      try { S.eff = Object.fromEntries((await q(sb.from('effacements').select('fil,jusqu_a'))).map((e) => [e.fil, Number(e.jusqu_a)])); } catch (e) { S.eff = {}; }
+    },
     conv: async () => { S.conv = await q(sb.from('convocations').select('match_id,joueur_id,reponse,repondu_par,repondu_le')); },
     joueurs: async () => { S.joueurs = await q(sb.from('joueurs').select('id,categorie,prenom,nom,numero,poste,compte')); },
     resp: async () => { S.resp = await q(sb.from('responsables').select('joueur_id,user_id')); },
@@ -504,6 +508,9 @@
   const reload = (...noms) => Promise.all(noms.map((n) => LOAD[n]()));
 
   const COLS_MSG = 'id,fil,user_id,texte,photo,cree_le';
+  // Message d'une discussion privée que j'ai supprimée (avant la suppression) : il ne s'affiche plus chez moi.
+  const efface = (m) => S.eff[m.fil] != null && m.id <= S.eff[m.fil];
+  const sansEfface = (req, fil) => (S.eff[fil] != null ? req.gt('id', S.eff[fil]) : req);
 
   async function loadAll() {
     await reload(...Object.keys(LOAD));
@@ -515,7 +522,7 @@
       derniers(sb.from('messages').select(COLS_MSG).like('fil', 'groupe:%')),
       derniers(sb.from('messages').select(COLS_MSG).like('fil', 'prive:%')),
     ]);
-    const uniques = new Map(lots.flat().map((m) => [m.id, m]));
+    const uniques = new Map(lots.flat().filter((m) => !efface(m)).map((m) => [m.id, m]));
     initNonLus([...uniques.values()].sort((a, b) => b.id - a.id));
     S.msgs = {};
     S.plus = {};
@@ -566,7 +573,7 @@
   }
 
   function ajouterMessage(m, direct) {
-    if (S.vus.has(m.id)) return;
+    if (S.vus.has(m.id) || efface(m)) return;
     S.vus.add(m.id);
     const liste = S.msgs[m.fil];
     if (liste) { liste.push(m); liste.sort((a, b) => a.id - b.id); }
@@ -601,7 +608,7 @@
 
   async function chargerFil(fil) {
     try {
-      const rows = await q(sb.from('messages').select(COLS_MSG).eq('fil', fil).order('id', { ascending: false }).limit(50));
+      const rows = await q(sansEfface(sb.from('messages').select(COLS_MSG).eq('fil', fil), fil).order('id', { ascending: false }).limit(50));
       rows.reverse();
       rows.forEach((m) => S.vus.add(m.id));
       S.msgs[fil] = rows;
@@ -616,7 +623,7 @@
     const liste = S.msgs[fil];
     if (!liste || !liste.length) return;
     await run(el, async () => {
-      const rows = await q(sb.from('messages').select(COLS_MSG).eq('fil', fil).lt('id', liste[0].id).order('id', { ascending: false }).limit(50));
+      const rows = await q(sansEfface(sb.from('messages').select(COLS_MSG).eq('fil', fil).lt('id', liste[0].id), fil).order('id', { ascending: false }).limit(50));
       rows.reverse().forEach((m) => S.vus.add(m.id));
       S.msgs[fil] = rows.concat(liste);
       S.plus[fil] = rows.length === 50;
@@ -755,7 +762,7 @@
     Object.assign(S, {
       session: null, me: null, started: false, cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [],
       joueurs: [], resp: [], entr: [], pres: [], msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(), comptes: null, importPlan: null, retours: null, annonces: [],
-      groupes: [], gm: [], bloques: new Set(), discSection: 'club', priveFiltre: '',
+      groupes: [], gm: [], bloques: new Set(), eff: {}, discSection: 'club', priveFiltre: '',
       cal: { mode: 'avenir', filtre: null, type: 'tout' }, photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     });
     fermerPhoto();
@@ -1261,13 +1268,13 @@
       }
       h += liste.length ? `<section class="carte liste-fils">${liste.map((f) => ligneFil(f, 'grp')).join('')}</section>`
         : `<div class="vide">${tr("Vous n'êtes dans aucun groupe pour le moment.")}</div>`;
-      h += `<p class="discret centre">${tr('Les administrateurs créent les groupes et choisissent leurs membres. Seuls les membres d\'un groupe lisent sa discussion.')}</p>`;
+      h += `<p class="discret centre">${tr('Les administrateurs créent les groupes et choisissent leurs membres. Seuls les membres d\'un groupe lisent sa discussion.')}<br>${tr('Pour quitter un groupe : ouvrez-le, puis « Voir » en haut.')}</p>`;
     } else if (section === 'prives') {
       const liste = filsPrives();
       h += `<div class="boutons haut-disc"><a class="btn petit" href="#/nouveau-prive">${IC.plus} ${tr('Nouveau message')}</a></div>`;
       h += liste.length ? `<section class="carte liste-fils">${liste.map((f) => ligneFil(f, 'prv')).join('')}</section>`
         : `<div class="vide">${tr('Aucune discussion privée pour le moment.')}<br>${tr('Écrivez à la personne de votre choix avec « Nouveau message ».')}</div>`;
-      h += `<p class="discret centre">${tr("Une discussion privée n'est lue que par vous deux, pas même par les administrateurs.")}</p>`;
+      h += `<p class="discret centre">${tr("Une discussion privée n'est lue que par vous deux, pas même par les administrateurs.")}<br>${tr('Pour la supprimer : ouvrez-la, puis « Supprimer » en haut.')}</p>`;
     } else {
       h += `<section class="carte liste-fils">${fils().map((f) => ligneFil(f, f === 'general' ? 'gen' : f === 'bureau' ? 'bur' : f === 'communication' ? 'com' : '')).join('')}</section>
         <p class="discret centre">${tr('Chaque catégorie a sa discussion : seuls ses joueurs, parents et coachs la voient, photos comprises.')}</p>`;
@@ -1303,6 +1310,7 @@
       const autre = autreDuPrive(fil);
       const bloque = S.bloques.has(autre);
       return `<div class="fil-info">${IC.cadenas}<span>${tr('Discussion privée : vous deux seulement.')}</span>
+        <button type="button" class="lien" data-act="effacer-prive" data-fil="${esc(fil)}">${tr('Supprimer')}</button>
         <button type="button" class="lien" data-act="${bloque ? 'debloquer' : 'bloquer'}" data-id="${esc(autre)}">${tr(bloque ? 'Débloquer' : 'Bloquer')}</button></div>`;
     }
     return '';
@@ -1447,7 +1455,7 @@
     const g = S.galerie[fil];
     const avant = g && g.liste.length ? g.liste[g.liste.length - 1].id : null;
     await run(el, async () => {
-      let req = sb.from('messages').select(COLS_MSG).eq('fil', fil).not('photo', 'is', null);
+      let req = sansEfface(sb.from('messages').select(COLS_MSG).eq('fil', fil).not('photo', 'is', null), fil);
       if (avant) req = req.lt('id', avant);
       const rows = await q(req.order('id', { ascending: false }).limit(60));
       S.galerie[fil] = { liste: (avant ? g.liste : []).concat(rows), plus: rows.length === 60, charge: true };
@@ -2078,6 +2086,8 @@
       <p class="discret">${tr('Créé le {d}', { d: esc(fDate.format(new Date(g.cree_le))) })} · ${pluriel(membres.length, 'membre')}</p>
       <div class="boutons">${dedans ? `<a class="btn" href="#/fil/${enc(filGroupe(g.id))}">${tr('Ouvrir la discussion')}</a>` : ''}
       ${isAdmin() ? `<a class="btn sec" href="#/groupe-form/${g.id}">${tr('Modifier le groupe')}</a>` : ''}</div>
+      <div class="boutons">${dedans ? `<button type="button" class="btn petit sec" data-act="quitter-groupe" data-id="${g.id}">${tr('Quitter le groupe')}</button>` : ''}
+      ${isAdmin() ? `<button type="button" class="btn petit danger" data-act="groupe-suppr" data-id="${g.id}">${tr('Supprimer le groupe pour tous')}</button>` : ''}</div>
       ${!dedans && isAdmin() ? `<p class="discret">${tr("Vous n'êtes pas membre de ce groupe : vous le gérez, mais vous ne lisez pas sa discussion.")}</p>` : ''}</section>`;
     h += `<h3 class="titre-section">${tr('Membres')} (${membres.length})</h3><section class="carte"><ul class="liste">${membres.map((m) => `<li><div class="ligne">
       <span class="fil-avatar prv petit">${esc(lettres(m.nom))}</span><span class="nom">${esc(m.nom)}${m.id === S.me.id ? ` <span class="badge gris">${tr('vous')}</span>` : ''}<small>${esc(rolesTexte(m.id))}</small></span>
@@ -2483,13 +2493,42 @@
       await q(sb.from('groupes').delete().eq('id', g.id));
       await reload('groupes');
       toast('Groupe supprimé');
-      if (route().nom === 'gestion-groupes') rendu(); else location.hash = '#/gestion-groupes';
+      if (route().nom === 'gestion-groupes') rendu(); else location.hash = '#/discussions/groupes';
     }),
     'groupe-cocher': (el) => {
       const val = el.dataset.val === '1';
       document.querySelectorAll('#choix-membres li:not([hidden]) input[name="membre"]').forEach((c) => { c.checked = val; });
       majCompteGroupe();
     },
+    // Supprimer une discussion privée de ma liste (l'autre personne garde la sienne).
+    'effacer-prive': (el) => run(el, async () => {
+      const fil = el.dataset.fil;
+      const ids = [...(S.msgs[fil] || []), S.last[fil]].filter(Boolean).map((m) => m.id);
+      if (!demander(tr('Supprimer la discussion avec {p} ? Elle disparaît de vos discussions ; {p} garde la sienne. Si un nouveau message arrive, elle reviendra avec seulement la suite.', { p: nomDe(autreDuPrive(fil)) }))) return;
+      if (ids.length) {
+        const jusqu_a = Math.max(...ids);
+        await q(sb.from('effacements').upsert({ fil, jusqu_a }, { onConflict: 'user_id,fil' }));
+        S.eff[fil] = jusqu_a;
+      }
+      delete S.msgs[fil];
+      delete S.last[fil];
+      delete S.galerie[fil];
+      S.unread[fil] = 0;
+      majPastilles();
+      toast('Discussion supprimée');
+      location.hash = '#/discussions/prives';
+    }),
+    // Quitter un groupe : il disparaît de mes discussions (un administrateur peut m'y remettre).
+    'quitter-groupe': (el) => run(el, async () => {
+      const g = S.groupes.find((x) => String(x.id) === el.dataset.id);
+      if (!g || !demander(tr('Quitter le groupe « {g} » ? Il disparaît de vos discussions ; un administrateur pourra vous y remettre.', { g: g.nom }))) return;
+      await q(sb.from('groupe_membres').delete().eq('groupe_id', g.id).eq('user_id', S.me.id));
+      await reload('groupes');
+      S.unread[filGroupe(g.id)] = 0;
+      majPastilles();
+      toast('Vous avez quitté le groupe');
+      location.hash = '#/discussions/groupes';
+    }),
     // Messages privés : bloquer ou débloquer quelqu'un.
     bloquer: (el) => run(el, async () => {
       if (!demander(tr('Bloquer {p} ? Vous ne pourrez plus vous écrire en privé tant que vous ne la débloquez pas. Cette personne n\'est pas prévenue.', { p: nomDe(el.dataset.id) }))) return;

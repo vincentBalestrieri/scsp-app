@@ -89,3 +89,14 @@ update public.profils set pause_droits = false where id = :'A';
 select '36. Admin supprime Éducateurs', pg_temp.comme(:'A', $q$with x as (delete from public.groupes where nom = 'Éducateurs' returning 1) select count(*)::text from x$q$);
 select '37. Messages du groupe restants', (select count(*)::text from public.messages m where m.fil like 'groupe:%' and not exists (select 1 from public.groupes g where 'groupe:' || g.id = m.fil));
 select '38. Membres du groupe restants', (select count(*)::text from public.groupe_membres gm where not exists (select 1 from public.groupes g where g.id = gm.groupe_id));
+-- Supprimer une discussion (Vince, 26/12) : effacer un privé pour soi, quitter un groupe.
+\set eff 'with x as (insert into public.effacements (fil, jusqu_a) values (%L, %s) on conflict (user_id, fil) do update set jusqu_a = excluded.jusqu_a returning jusqu_a) select string_agg(jusqu_a::text, '','') from x'
+select '39. M1 supprime sa discussion avec M2', pg_temp.comme(:'M1', format(:'eff', :'p12', 5));
+select '40. M1 la supprime à nouveau (plus loin)', pg_temp.comme(:'M1', format(:'eff', :'p12', 9));
+select '41. M1 supprime la discussion M2-M3', pg_temp.comme(:'M1', format(:'eff', :'p23', 9));
+select '42. Effacements vus par M1 / M2', pg_temp.comme(:'M1', 'select count(*)::text from public.effacements') || ' / ' || pg_temp.comme(:'M2', 'select count(*)::text from public.effacements');
+select '43. M2 lit toujours la discussion avec M1', pg_temp.comme(:'M2', format('select count(*)::text from public.messages where fil = %L', :'p12'));
+select '44. M2 retire M3 du groupe', pg_temp.comme(:'M2', format($q$with x as (delete from public.groupe_membres where user_id = %L returning 1) select count(*)::text from x$q$, :'M3'));
+select '45. M2 quitte le groupe', pg_temp.comme(:'M2', format($q$with x as (delete from public.groupe_membres where user_id = %L returning 1) select count(*)::text from x$q$, :'M2'));
+select '46. M2 voit encore des groupes', pg_temp.comme(:'M2', 'select count(*)::text from public.groupes');
+select '47. Membres restants (M3)', (select count(*)::text from public.groupe_membres);

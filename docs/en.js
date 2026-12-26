@@ -630,4 +630,12 @@ window.SCSP_EN = {
   "Groupe enregistré": "Group saved",
   "Groupe créé : ses membres le trouvent dans Discussions > Groupes": "Group created: its members will find it in Chats > Groups",
   "Cette personne ne peut pas recevoir vos messages privés.": "This person can't receive your private messages.",
+  "Quitter le groupe": "Leave group",
+  "Supprimer le groupe pour tous": "Delete group for everyone",
+  "Supprimer la discussion avec {p} ? Elle disparaît de vos discussions ; {p} garde la sienne. Si un nouveau message arrive, elle reviendra avec seulement la suite.": "Delete the chat with {p}? It disappears from your chats; {p} keeps theirs. If a new message arrives, it will come back with only what follows.",
+  "Discussion supprimée": "Chat deleted",
+  "Quitter le groupe « {g} » ? Il disparaît de vos discussions ; un administrateur pourra vous y remettre.": "Leave the group \"{g}\"? It disappears from your chats; an admin can add you back.",
+  "Vous avez quitté le groupe": "You have left the group",
+  "Pour quitter un groupe : ouvrez-le, puis « Voir » en haut.": "To leave a group: open it, then \"View\" at the top.",
+  "Pour la supprimer : ouvrez-la, puis « Supprimer » en haut.": "To delete one: open it, then \"Delete\" at the top.",
 };

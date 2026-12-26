@@ -236,6 +236,17 @@ create table if not exists public.blocages (
   check (user_id <> bloque)
 );
 
+-- Discussions privées supprimées (Vince, 26/12 : « pouvoir supprimer les discussions, seules celles du club restent fixes »).
+-- Chacun retire une discussion privée de sa liste : les messages jusqu'à jusqu_a ne s'affichent plus chez lui,
+-- l'autre personne garde les siens. Un nouveau message fait revenir la discussion, avec seulement la suite.
+-- (Pour un groupe, un membre le quitte ; un administrateur peut le supprimer pour tout le monde.)
+create table if not exists public.effacements (
+  user_id uuid not null default auth.uid () references public.profils (id) on delete cascade,
+  fil text not null,
+  jusqu_a bigint not null,
+  primary key (user_id, fil)
+);
+
 -- ---------- Accès de l'API ----------
 -- Donné explicitement : le projet n'ouvre pas les nouvelles tables à l'API automatiquement.
 -- Ce que chacun peut voir ou modifier est ensuite limité par les règles (RLS) plus bas.
@@ -244,7 +255,7 @@ grant select, insert, update, delete on
   public.categories, public.profils, public.adhesions, public.joueurs, public.responsables,
   public.matchs, public.convocations, public.benevolat, public.messages,
   public.entrainements, public.presences, public.retours, public.classements, public.coordonnees,
-  public.annonces, public.groupes, public.groupe_membres, public.blocages
+  public.annonces, public.groupes, public.groupe_membres, public.blocages, public.effacements
   to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
@@ -647,6 +658,7 @@ alter table public.coordonnees enable row level security;
 alter table public.groupes enable row level security;
 alter table public.groupe_membres enable row level security;
 alter table public.blocages enable row level security;
+alter table public.effacements enable row level security;
 
 -- Catégories
 drop policy if exists categories_lire on public.categories;
@@ -857,6 +869,24 @@ drop policy if exists groupe_membres_gerer on public.groupe_membres;
 create policy groupe_membres_gerer on public.groupe_membres for all to authenticated
   using (public.est_admin ()) with check (public.est_admin ());
 revoke update on public.groupe_membres from anon, authenticated;
+-- Un membre peut quitter un groupe (retirer le groupe de ses discussions) ; un administrateur pourra l'y remettre.
+drop policy if exists groupe_membres_quitter on public.groupe_membres;
+create policy groupe_membres_quitter on public.groupe_membres for delete to authenticated
+  using (user_id = auth.uid ());
+
+-- Discussions privées supprimées : chacun ne voit et ne gère que les siennes, sur ses propres discussions privées.
+drop policy if exists effacements_lire on public.effacements;
+create policy effacements_lire on public.effacements for select to authenticated
+  using (user_id = auth.uid ());
+drop policy if exists effacements_ajouter on public.effacements;
+create policy effacements_ajouter on public.effacements for insert to authenticated
+  with check (user_id = auth.uid () and public.est_valide () and public.dans_prive (fil));
+drop policy if exists effacements_modifier on public.effacements;
+create policy effacements_modifier on public.effacements for update to authenticated
+  using (user_id = auth.uid ()) with check (user_id = auth.uid () and public.dans_prive (fil));
+drop policy if exists effacements_retirer on public.effacements;
+create policy effacements_retirer on public.effacements for delete to authenticated
+  using (user_id = auth.uid ());
 
 -- Blocages : chacun voit, ajoute et retire les siens ; personne d'autre ne les voit.
 drop policy if exists blocages_lire on public.blocages;
