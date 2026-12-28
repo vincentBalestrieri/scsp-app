@@ -349,6 +349,85 @@ create table if not exists public.notif_cles (
   cree_le timestamptz not null default now()
 );
 
+-- ---------- Minibus (Vince, 28/12) ----------
+-- Les minibus du club. Chaque samedi et dimanche (jours réglables), ils vont automatiquement aux déplacements
+-- les plus lointains (matchs.km) ; un dirigeant peut changer. Un conducteur doit avoir envoyé son permis,
+-- vérifié par un dirigeant. Les conducteurs envoient leurs tickets d'essence pour être remboursés.
+create table if not exists public.minibus (
+  id text primary key check (id ~ '^[A-Za-z0-9_-]{1,20}$'),
+  nom text not null default '' check (char_length (nom) <= 60),
+  places int not null default 9 check (places between 2 and 9),
+  ordre int not null default 1,
+  actif boolean not null default true
+);
+insert into public.minibus (id, nom, ordre) values ('SCSP1', 'SCSP1', 1), ('SCSP2', 'SCSP2', 2)
+on conflict (id) do nothing;
+
+-- Distance d'un déplacement, en km depuis le stade de la Moutte (à vol d'oiseau), pour choisir les plus lointains.
+alter table public.matchs add column if not exists km int;
+alter table public.matchs drop constraint if exists matchs_km;
+alter table public.matchs add constraint matchs_km check (km is null or km between 0 and 2000);
+
+-- Jours où les minibus sont attribués automatiquement (1 = lundi … 7 = dimanche).
+create table if not exists public.minibus_reglages (
+  id int primary key default 1 check (id = 1),
+  jours int[] not null default '{6,7}' check (jours <@ '{1,2,3,4,5,6,7}'::int[] and cardinality (jours) <= 7),
+  maj_le timestamptz not null default now()
+);
+insert into public.minibus_reglages (id) values (1) on conflict (id) do nothing;
+
+-- Choix d'un dirigeant pour un minibus un jour donné : un match (ou événement) de ce jour,
+-- ou une autre raison (réservé pour…, au garage…). Sans ligne : attribution automatique.
+create table if not exists public.minibus_resas (
+  jour date not null,
+  minibus text not null references public.minibus (id) on delete cascade,
+  match_id uuid references public.matchs (id) on delete cascade,
+  motif text not null default '' check (char_length (motif) <= 80),
+  par uuid default auth.uid () references public.profils (id) on delete set null,
+  maj_le timestamptz not null default now(),
+  primary key (jour, minibus),
+  check (match_id is not null or char_length (btrim (motif)) >= 1)
+);
+
+-- Conducteur d'un minibus un jour donné (un par minibus et par jour).
+create table if not exists public.minibus_conducteurs (
+  jour date not null,
+  minibus text not null references public.minibus (id) on delete cascade,
+  user_id uuid not null default auth.uid () references public.profils (id) on delete cascade,
+  cree_le timestamptz not null default now(),
+  primary key (jour, minibus)
+);
+
+-- Permis de conduire : une photo par personne, dans le stockage privé « documents » (<id du compte>/permis/…).
+-- Vue seulement par la personne et les dirigeants ; un dirigeant le marque vérifié.
+create table if not exists public.permis (
+  user_id uuid primary key default auth.uid () references public.profils (id) on delete cascade,
+  fichier text not null,
+  envoye_le timestamptz not null default now(),
+  verifie boolean not null default false,
+  verifie_par uuid references public.profils (id) on delete set null,
+  verifie_le timestamptz,
+  check (fichier ~ ('^' || user_id::text || '/permis/[A-Za-z0-9_-]{1,60}[.]jpg$'))
+);
+
+-- Tickets d'essence : demande de remboursement avec la photo du ticket (<id du compte>/frais/…).
+create table if not exists public.frais (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid () references public.profils (id) on delete cascade,
+  jour date not null,
+  minibus text references public.minibus (id) on delete set null,
+  montant numeric(7, 2) not null check (montant > 0 and montant <= 1000),
+  fichier text not null,
+  note text not null default '' check (char_length (note) <= 300),
+  statut text not null default 'demande' check (statut in ('demande', 'rembourse', 'refuse')),
+  reponse text not null default '' check (char_length (reponse) <= 300),
+  traite_par uuid references public.profils (id) on delete set null,
+  traite_le timestamptz,
+  cree_le timestamptz not null default now(),
+  check (fichier ~ ('^' || user_id::text || '/frais/[A-Za-z0-9_-]{1,60}[.]jpg$'))
+);
+create index if not exists frais_user on public.frais (user_id);
+
 -- ---------- Accès de l'API ----------
 -- Donné explicitement : le projet n'ouvre pas les nouvelles tables à l'API automatiquement.
 -- Ce que chacun peut voir ou modifier est ensuite limité par les règles (RLS) plus bas.
@@ -357,7 +436,8 @@ grant select, insert, update, delete on
   public.categories, public.profils, public.adhesions, public.joueurs, public.responsables,
   public.matchs, public.convocations, public.benevolat, public.messages,
   public.entrainements, public.presences, public.retours, public.classements, public.coordonnees,
-  public.annonces, public.groupes, public.groupe_membres, public.blocages, public.effacements
+  public.annonces, public.groupes, public.groupe_membres, public.blocages, public.effacements,
+  public.minibus, public.minibus_reglages, public.minibus_resas, public.minibus_conducteurs, public.permis, public.frais
   to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
@@ -1213,6 +1293,204 @@ create policy notif_reglages_modifier on public.notif_reglages for update to aut
 grant select, insert, update on public.notif_reglages to authenticated;
 revoke all on public.notifs_faites, public.notif_essais, public.notif_cles from anon, authenticated;
 
+-- ---------- Minibus : règles ----------
+-- Permis vérifié par un dirigeant : condition pour conduire un minibus.
+create or replace function public.permis_verifie (u uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.permis where user_id = u and verifie);
+$$;
+
+-- Un choix de dirigeant pour un match doit être le jour de ce match ; un match déplacé perd ses choix.
+create or replace function public.verifier_resa_minibus () returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.match_id is not null and not exists (select 1 from public.matchs where id = new.match_id and jour = new.jour) then
+    raise exception 'Ce match n''a pas lieu ce jour-là';
+  end if;
+  new.motif := btrim (new.motif);
+  new.par := auth.uid ();
+  new.maj_le := now();
+  return new;
+end $$;
+drop trigger if exists minibus_resas_verif on public.minibus_resas;
+create trigger minibus_resas_verif
+  before insert or update on public.minibus_resas
+  for each row execute function public.verifier_resa_minibus ();
+
+create or replace function public.match_deplace_minibus () returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.jour is distinct from old.jour then
+    delete from public.minibus_resas where match_id = new.id and jour <> new.jour;
+  end if;
+  return new;
+end $$;
+drop trigger if exists matchs_minibus on public.matchs;
+create trigger matchs_minibus
+  after update of jour on public.matchs
+  for each row execute function public.match_deplace_minibus ();
+
+-- Conducteur : seulement avec un permis vérifié, pour aujourd'hui ou plus tard.
+create or replace function public.verifier_conducteur () returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.jour < (now () at time zone 'Europe/Paris')::date then
+    raise exception 'Cette date est passée';
+  end if;
+  if not public.permis_verifie (new.user_id) then
+    raise exception 'Permis pas encore vérifié : envoyez-le depuis la page Minibus, un dirigeant le vérifiera';
+  end if;
+  return new;
+end $$;
+drop trigger if exists minibus_conducteurs_verif on public.minibus_conducteurs;
+create trigger minibus_conducteurs_verif
+  before insert on public.minibus_conducteurs
+  for each row execute function public.verifier_conducteur ();
+
+-- Permis : un nouveau fichier est à vérifier de nouveau ; seul un dirigeant le marque vérifié.
+create or replace function public.trace_permis () returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    new.envoye_le := now();
+    new.verifie := false;
+    new.verifie_par := null;
+    new.verifie_le := null;
+    return new;
+  end if;
+  if new.user_id <> old.user_id then
+    raise exception 'Modification refusée';
+  end if;
+  if new.fichier is distinct from old.fichier then
+    new.envoye_le := now();
+    new.verifie := false;
+    new.verifie_par := null;
+    new.verifie_le := null;
+  elsif new.verifie is distinct from old.verifie then
+    if not public.est_dirigeant () then
+      raise exception 'Seul un dirigeant vérifie un permis';
+    end if;
+    new.verifie_par := case when new.verifie then auth.uid () end;
+    new.verifie_le := case when new.verifie then now () end;
+  end if;
+  return new;
+end $$;
+drop trigger if exists permis_trace on public.permis;
+create trigger permis_trace
+  before insert or update on public.permis
+  for each row execute function public.trace_permis ();
+
+-- Frais : une demande arrive « en attente » ; un dirigeant la marque remboursée ou refusée.
+create or replace function public.trace_frais () returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    new.statut := 'demande';
+    new.reponse := '';
+    new.traite_par := null;
+    new.traite_le := null;
+    new.cree_le := now();
+    if new.jour > (now () at time zone 'Europe/Paris')::date or new.jour < (now () at time zone 'Europe/Paris')::date - 366 then
+      raise exception 'Date du ticket invalide';
+    end if;
+    return new;
+  end if;
+  if new.statut is distinct from old.statut then
+    new.traite_par := case when new.statut = 'demande' then null else auth.uid () end;
+    new.traite_le := case when new.statut = 'demande' then null else now () end;
+  end if;
+  return new;
+end $$;
+drop trigger if exists frais_trace on public.frais;
+create trigger frais_trace
+  before insert or update on public.frais
+  for each row execute function public.trace_frais ();
+
+alter table public.minibus enable row level security;
+alter table public.minibus_reglages enable row level security;
+alter table public.minibus_resas enable row level security;
+alter table public.minibus_conducteurs enable row level security;
+alter table public.permis enable row level security;
+alter table public.frais enable row level security;
+
+drop policy if exists minibus_lire on public.minibus;
+create policy minibus_lire on public.minibus for select to authenticated using (public.est_valide ());
+drop policy if exists minibus_gerer on public.minibus;
+create policy minibus_gerer on public.minibus for all to authenticated
+  using (public.est_admin ()) with check (public.est_admin ());
+
+drop policy if exists minibus_reglages_lire on public.minibus_reglages;
+create policy minibus_reglages_lire on public.minibus_reglages for select to authenticated using (public.est_valide ());
+drop policy if exists minibus_reglages_modifier on public.minibus_reglages;
+create policy minibus_reglages_modifier on public.minibus_reglages for update to authenticated
+  using (public.est_dirigeant ()) with check (public.est_dirigeant ());
+revoke insert, update, delete on public.minibus_reglages from anon, authenticated;
+grant update (jours) on public.minibus_reglages to authenticated;
+
+drop policy if exists minibus_resas_lire on public.minibus_resas;
+create policy minibus_resas_lire on public.minibus_resas for select to authenticated using (public.est_valide ());
+drop policy if exists minibus_resas_gerer on public.minibus_resas;
+create policy minibus_resas_gerer on public.minibus_resas for all to authenticated
+  using (public.est_dirigeant ()) with check (public.est_dirigeant ());
+
+drop policy if exists minibus_conducteurs_lire on public.minibus_conducteurs;
+create policy minibus_conducteurs_lire on public.minibus_conducteurs for select to authenticated using (public.est_valide ());
+drop policy if exists minibus_conducteurs_ajouter on public.minibus_conducteurs;
+create policy minibus_conducteurs_ajouter on public.minibus_conducteurs for insert to authenticated
+  with check (public.est_valide () and (user_id = auth.uid () or public.est_dirigeant ()));
+drop policy if exists minibus_conducteurs_retirer on public.minibus_conducteurs;
+create policy minibus_conducteurs_retirer on public.minibus_conducteurs for delete to authenticated
+  using (user_id = auth.uid () or public.est_dirigeant ());
+revoke update on public.minibus_conducteurs from anon, authenticated;
+
+drop policy if exists permis_lire on public.permis;
+create policy permis_lire on public.permis for select to authenticated
+  using (user_id = auth.uid () or public.est_dirigeant ());
+drop policy if exists permis_envoyer on public.permis;
+create policy permis_envoyer on public.permis for insert to authenticated
+  with check (user_id = auth.uid () and public.est_valide ());
+drop policy if exists permis_modifier on public.permis;
+create policy permis_modifier on public.permis for update to authenticated
+  using (user_id = auth.uid () or public.est_dirigeant ())
+  with check (user_id = auth.uid () or public.est_dirigeant ());
+drop policy if exists permis_supprimer on public.permis;
+create policy permis_supprimer on public.permis for delete to authenticated
+  using (user_id = auth.uid () or public.est_dirigeant ());
+revoke update on public.permis from anon, authenticated;
+grant update (fichier, verifie) on public.permis to authenticated;
+
+drop policy if exists frais_lire on public.frais;
+create policy frais_lire on public.frais for select to authenticated
+  using (user_id = auth.uid () or public.est_dirigeant ());
+drop policy if exists frais_envoyer on public.frais;
+create policy frais_envoyer on public.frais for insert to authenticated
+  with check (user_id = auth.uid () and public.est_valide ());
+drop policy if exists frais_traiter on public.frais;
+create policy frais_traiter on public.frais for update to authenticated
+  using (public.est_dirigeant ()) with check (public.est_dirigeant ());
+drop policy if exists frais_retirer on public.frais;
+create policy frais_retirer on public.frais for delete to authenticated
+  using (user_id = auth.uid () and statut = 'demande');
+revoke update on public.frais from anon, authenticated;
+grant update (statut, reponse) on public.frais to authenticated;
+
+-- Stockage privé « documents » : permis et tickets, chacun dans son dossier ;
+-- vus par la personne et les dirigeants ; supprimés par la personne ou un dirigeant.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('documents', 'documents', false, 5242880, array['image/jpeg'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+drop policy if exists documents_lire on storage.objects;
+create policy documents_lire on storage.objects for select to authenticated
+  using (bucket_id = 'documents' and ((storage.foldername (name))[1] = auth.uid ()::text or public.est_dirigeant ()));
+drop policy if exists documents_deposer on storage.objects;
+create policy documents_deposer on storage.objects for insert to authenticated
+  with check (bucket_id = 'documents' and (storage.foldername (name))[1] = auth.uid ()::text
+              and (storage.foldername (name))[2] in ('permis', 'frais') and public.est_valide ());
+drop policy if exists documents_supprimer on storage.objects;
+create policy documents_supprimer on storage.objects for delete to authenticated
+  using (bucket_id = 'documents' and ((storage.foldername (name))[1] = auth.uid ()::text or public.est_dirigeant ()));
+
 grant execute on all functions in schema public to authenticated;
 -- Réservées à la fonction « notifier » : qui prévenir, et quoi lui dire.
 revoke execute on function public.notifications_a_envoyer (bigint), public.essai_a_envoyer (bigint),
@@ -1227,7 +1505,8 @@ do $$
 declare
   t text;
 begin
-  foreach t in array array['messages', 'convocations', 'benevolat', 'matchs', 'entrainements', 'presences', 'groupes', 'groupe_membres'] loop
+  foreach t in array array['messages', 'convocations', 'benevolat', 'matchs', 'entrainements', 'presences', 'groupes', 'groupe_membres',
+                           'minibus_resas', 'minibus_conducteurs'] loop
     begin
       execute format('alter publication supabase_realtime add table public.%I', t);
     exception when duplicate_object then null;

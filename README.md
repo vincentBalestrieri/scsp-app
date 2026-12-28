@@ -12,6 +12,11 @@ une seule appli pour les joueurs, les parents, les coachs et les dirigeants.
 - **Bénévoles** : par défaut, à domicile, buvette, arbitre de touche (foot à 11) et arbitre central si aucun arbitre n'est désigné ;
   à l'extérieur, arbitre de touche. Le coach de la catégorie ou un dirigeant change les postes d'un match
   (buvette, arbitres, délégué, goûter, transport ou un poste libre) et leur nombre de places, ou revient aux postes par défaut.
+- **Minibus** (SCSP1, SCSP2) : les jours choisis (samedi et dimanche par défaut), ils partent automatiquement
+  avec les déplacements les plus lointains (distance calculée d'après l'adresse du lieu, Géoplateforme de l'IGN) ;
+  un dirigeant change l'attribution, réserve pour autre chose ou déclare un minibus indisponible. Pour conduire,
+  il faut un permis envoyé en photo et vérifié par un dirigeant. Les tickets d'essence sont envoyés en photo
+  pour être remboursés. Permis et tickets : vus seulement par la personne et les dirigeants (stockage privé « documents »).
 - **Comptes validés par un dirigeant**, droits par catégorie (joueur, parent, coach).
 
 ## Organisation
@@ -20,7 +25,7 @@ une seule appli pour les joueurs, les parents, les coachs et les dirigeants.
 | --- | --- |
 | `docs/` | L'appli (HTML, CSS, JavaScript sans framework), publiée par GitHub Pages |
 | `docs/config.js` | Adresse et clé publique (« publishable ») du projet Supabase |
-| `supabase/schema.sql` | Tables, droits (Row Level Security), règles des bénévoles |
+| `supabase/schema.sql` | Tables, droits (Row Level Security), règles des bénévoles et des minibus |
 | `supabase/calendrier.sql` | Calendrier FFF 2026-2027 (déc. 2026 à mai 2027) |
 | `supabase/classements.sql` | Classements FFF de chaque équipe, mis à jour avec le calendrier |
 | `supabase/functions/notifier/` | Fonction Supabase qui envoie les notifications (Web Push), et son test |

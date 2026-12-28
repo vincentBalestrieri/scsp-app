@@ -3,7 +3,7 @@
    Données et droits : Supabase (voir supabase/schema.sql). Aucun framework. */
 'use strict';
 (function () {
-  const VERSION = '1.4.0';
+  const VERSION = '1.5.0';
   const CFG = window.SCSP_CONFIG || {};
   const STADE = 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE';
   const root = document.getElementById('app');
@@ -145,6 +145,7 @@
     fermer: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
     cadenas: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+    bus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17V6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5V17H5z"/><path d="M5 11.5h14M8 17v2.5M16 17v2.5M8.5 14.5h.01M15.5 14.5h.01"/></svg>',
     annonce: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4a1 1 0 0 0 1 1h2l6 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/></svg>',
     prec: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
     suiv: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
@@ -249,6 +250,7 @@
     notifReg: { mentions: true, prives: true, coupes: [] }, notifEtat: 'inconnu',
     photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
     comptes: null, bureauFiltre: '', importPlan: null, retours: null, retoursVue: 'a-traiter', ideeDepuis: '', postesEdit: null,
+    minibus: [], mbReg: { jours: [6, 7] }, mbResas: [], mbCond: [], permis: [], frais: [], mbEdit: null, fraisForm: false, docOuvert: null,
     cal: { mode: 'avenir', filtre: null, type: 'tout' }, eqCat: null,
     authMode: 'login', recovery: false,
     channel: null, loadedAt: 0, pollTimer: null, pendingRender: false, nav: 0,
@@ -538,6 +540,33 @@
     conv: async () => { S.conv = await q(sb.from('convocations').select('match_id,joueur_id,reponse,repondu_par,repondu_le')); },
     joueurs: async () => { S.joueurs = await q(sb.from('joueurs').select('id,categorie,prenom,nom,numero,poste,compte')); },
     resp: async () => { S.resp = await q(sb.from('responsables').select('joueur_id,user_id')); },
+    // Minibus : véhicules, jours automatiques, choix des dirigeants et conducteurs (sans les tables, l'appli marche sans).
+    minibus: async () => {
+      try {
+        const depuis = addDays(today(), -1);
+        const [b, r, re, c] = await Promise.all([
+          q(sb.from('minibus').select('id,nom,places,ordre,actif')),
+          q(sb.from('minibus_reglages').select('jours').eq('id', 1).limit(1)),
+          q(sb.from('minibus_resas').select('jour,minibus,match_id,motif').gte('jour', depuis)),
+          q(sb.from('minibus_conducteurs').select('jour,minibus,user_id').gte('jour', depuis)),
+        ]);
+        S.minibus = b;
+        S.mbReg = { jours: (r && r[0] && r[0].jours) || [6, 7] };
+        S.mbResas = re;
+        S.mbCond = c;
+      } catch (e) { S.minibus = []; S.mbReg = { jours: [6, 7] }; S.mbResas = []; S.mbCond = []; }
+    },
+    // Permis et tickets d'essence : les miens (tous pour les dirigeants).
+    mbDocs: async () => {
+      try {
+        const [p, f] = await Promise.all([
+          q(sb.from('permis').select('user_id,fichier,envoye_le,verifie,verifie_par,verifie_le')),
+          q(sb.from('frais').select('id,user_id,jour,minibus,montant,fichier,note,statut,reponse,traite_par,traite_le,cree_le').order('cree_le', { ascending: false }).limit(500)),
+        ]);
+        S.permis = p;
+        S.frais = f;
+      } catch (e) { S.permis = []; S.frais = []; }
+    },
     // Entraînements des 2 semaines passées aux 10 prochaines, avec les réponses (par paquets : 1000 lignes au plus par requête).
     entr: async () => {
       const rows = await q(sb.from('entrainements').select('id,categorie,serie,jour,heure,fin,lieu,note,annule')
@@ -708,6 +737,8 @@
     S.channel = sb.channel('scsp-direct')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'matchs' }, () => resync('matchs'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'entrainements' }, () => resync('entr'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'minibus_resas' }, () => resync('minibus'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'minibus_conducteurs' }, () => resync('minibus'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'presences' }, (p) => {
         const cle = (x) => `${x.entrainement_id}|${x.joueur_id}`;
         if (p.eventType === 'DELETE') {
@@ -819,6 +850,7 @@
       joueurs: [], resp: [], entr: [], pres: [], msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(), comptes: null, importPlan: null, retours: null, annonces: [],
       groupes: [], gm: [], bloques: new Set(), eff: {}, discSection: 'club', priveFiltre: '',
       cal: { mode: 'avenir', filtre: null, type: 'tout' }, photos: {}, envoi: { fil: null, liste: [] }, galerie: {}, postesEdit: null,
+      minibus: [], mbReg: { jours: [6, 7] }, mbResas: [], mbCond: [], permis: [], frais: [], mbEdit: null, fraisForm: false,
     });
     fermerPhoto();
     try { if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch (e) { /* rien */ }
@@ -923,7 +955,8 @@
     'gestion-groupes': { onglet: 'bureau', retour: '#/bureau', vue: vueGestionGroupes },
     'groupe-form': { onglet: 'bureau', retour: '#/gestion-groupes', vue: vueFormGroupe, form: true },
     photos: { onglet: 'discussions', retour: 'fil', vue: vuePhotos },
-    calendrier: { onglet: 'calendrier', vue: vueCalendrier },
+    calendrier: { onglet: 'calendrier', vue: (r) => ({ ...vueCalendrier(r), action: S.minibus.length ? { href: '#/minibus', label: tr('Minibus'), icone: IC.bus } : null }) },
+    minibus: { onglet: 'calendrier', retour: '#/calendrier', vue: vueMinibus },
     seance: { onglet: 'calendrier', retour: '#/calendrier', vue: vueSeance },
     entrainement: { onglet: 'calendrier', retour: '#/calendrier', vue: vueFormSeance, form: true },
     'modif-seance': { onglet: 'calendrier', retour: 'seance', vue: vueFormSeance, form: true },
@@ -1010,7 +1043,8 @@
       const def = ROUTES[route().nom] || ROUTES.accueil;
       if (def.chat || !document.getElementById('vue')) return;
       const a = document.activeElement;
-      if (def.form || (a && a.closest && a.closest('#vue') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) { S.pendingRender = true; return; }
+      // Pas de rafraîchissement pendant une saisie, ni quand un formulaire du minibus est ouvert (le choix en cours serait perdu).
+      if (def.form || S.mbEdit || S.fraisForm || (a && a.closest && a.closest('#vue') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) { S.pendingRender = true; return; }
       const y = window.scrollY;
       rendu();
       window.scrollTo(0, y);
@@ -1020,6 +1054,9 @@
   window.addEventListener('hashchange', () => {
     S.nav += 1;
     S.postesEdit = null;
+    S.mbEdit = null;
+    S.fraisForm = false;
+    if (S.docOuvert) fermerDocument();
     // La bulle 💡 note l'écran d'où part l'idée ou le problème (titre affiché avant de changer de page).
     if (route().nom === 'idee') { const t = document.getElementById('titre'); S.ideeDepuis = t ? t.textContent.slice(0, 100) : ''; }
     S.pendingRender = false;
@@ -1122,6 +1159,8 @@
       if (besoins.length > 12) h += `<p class="discret">${tr('Et {n} autres dans le calendrier.', { n: besoins.length - 12 })}</p>`;
       h += '</section>';
     }
+
+    h += carteMinibusAccueil();
 
     // Mes coups de main
     const miens = S.benev.filter((b) => b.user_id === S.me.id)
@@ -1827,6 +1866,7 @@
       h += `<section class="carte"><h3>${tr('Arbitrage')}</h3><p>${tr(txt)}</p></section>`;
     }
     h += sectionBenevoles(m);
+    h += carteMinibusMatch(m);
     h += sectionConvocation(m);
     if (gere) {
       h += `<section class="carte"><h3>${tr('Gestion')}</h3><div class="boutons">
@@ -1975,12 +2015,347 @@
       <label class="champ"><span>${tr('Heure')}</span><input type="time" name="heure" value="${hhmm(v.heure)}"></label></div>
       <label class="champ"><span>${tr('Rendez-vous')}</span><input type="time" name="rdv" value="${hhmm(v.rdv)}"></label>
       <label class="champ"><span>${tr('Lieu (adresse)')}</span><input name="lieu" maxlength="200" value="${esc(v.lieu)}" placeholder="${tr('À domicile : Stade de la Moutte')}"></label>
+      <label class="champ"><span>${tr('Distance depuis le stade, en km (déplacements)')}</span><input type="number" name="km" min="0" max="2000" inputmode="numeric" value="${v.km == null ? '' : v.km}" placeholder="${tr("Calculée d'après l'adresse si vide")}"></label>
       <label class="coche"><input type="checkbox" name="arbitre_designe"${v.arbitre_designe ? ' checked' : ''}> <span>${tr('Arbitre central désigné par le district')}</span></label>
       <div class="deux"><label class="champ"><span>${tr('Buts SCSP')}</span><input type="number" min="0" max="99" inputmode="numeric" name="buts_pour" value="${v.buts_pour == null ? '' : v.buts_pour}"></label>
       <label class="champ"><span>${tr('Buts adversaire')}</span><input type="number" min="0" max="99" inputmode="numeric" name="buts_contre" value="${v.buts_contre == null ? '' : v.buts_contre}"></label></div>
       <label class="champ"><span>${tr('Infos (facultatif)')}</span><textarea name="note" rows="3" maxlength="1000">${esc(v.note)}</textarea></label>
       <button class="btn plein">${tr('Enregistrer')}</button></form>`;
     return { titre: tr(m ? 'Modifier le match' : 'Nouveau rendez-vous'), html: h };
+  }
+
+  /* ---------- Minibus (Vince, 28/12) ----------
+     Les minibus du club partent automatiquement avec les déplacements les plus lointains des jours choisis
+     (samedi et dimanche par défaut) : le plus lointain prend le premier minibus, le suivant le deuxième.
+     Un dirigeant change l'attribution d'un jour, réserve un minibus pour autre chose ou le déclare indisponible.
+     Un conducteur doit avoir envoyé la photo de son permis, vérifiée par un dirigeant ; il envoie ses tickets
+     d'essence pour être remboursé. Permis et tickets : vus seulement par la personne et les dirigeants. */
+  const STADE_GPS = [46.308808, 3.292176];
+  const MB_TYPES = ['Match', 'Plateau', 'Tournoi'];
+  const MB_INDISPO = 'Indisponible';
+  const JOURS_SEMAINE = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+  const isoJour = (j) => d8(j).getDay() || 7;
+  const busActifs = () => S.minibus.filter((b) => b.actif).sort((a, b) => a.ordre - b.ordre || a.id.localeCompare(b.id));
+  const nomBus = (id) => { const b = S.minibus.find((x) => x.id === id); return b ? b.nom || b.id : id; };
+  const deplacement = (m) => !m.domicile && MB_TYPES.includes(m.type) && !!m.categorie;
+  const kmTexte = (m) => (m.km != null ? tr('≈ {n} km', { n: m.km }) : '');
+  const monPermis = () => S.permis.find((p) => p.user_id === S.me.id) || null;
+  const permisOk = (uid) => S.permis.some((p) => p.user_id === uid && p.verifie);
+  const euros = (n) => new Intl.NumberFormat(anglais() ? 'en-GB' : 'fr-FR', { style: 'currency', currency: 'EUR' }).format(Number(n) || 0);
+
+  // Qui part avec quel minibus ce jour-là : les choix des dirigeants d'abord, puis, les jours automatiques,
+  // les déplacements restants du plus lointain au plus proche (sans distance connue : en dernier).
+  function attributionMinibus(jour) {
+    const out = new Map();
+    const pris = new Set();
+    for (const b of busActifs()) {
+      const r = S.mbResas.find((x) => x.jour === jour && x.minibus === b.id);
+      if (!r) continue;
+      const m = r.match_id ? parId(S.matchs, r.match_id) : null;
+      if (r.match_id && !(m && m.jour === jour)) continue;
+      out.set(b.id, { m, motif: m ? '' : r.motif, choisi: true });
+      if (m) pris.add(m.id);
+    }
+    const auto = S.mbReg.jours.includes(isoJour(jour));
+    const cands = auto ? S.matchs.filter((m) => m.jour === jour && deplacement(m) && !pris.has(m.id))
+      .sort((a, b) => (b.km == null ? -1 : b.km) - (a.km == null ? -1 : a.km) || cmpMatch(a, b)) : [];
+    for (const b of busActifs()) {
+      if (out.has(b.id)) continue;
+      const m = cands.shift() || null;
+      out.set(b.id, { m, motif: '', choisi: false, auto });
+    }
+    return out;
+  }
+  // Jours à montrer : les jours automatiques des 6 prochaines semaines où il y a un déplacement,
+  // et tout jour avec un choix de dirigeant ou un conducteur.
+  function joursMinibus(semaines) {
+    const t = today();
+    const fin = addDays(t, 7 * semaines);
+    const jours = new Set();
+    for (const m of S.matchs) if (m.jour >= t && m.jour <= fin && deplacement(m) && S.mbReg.jours.includes(isoJour(m.jour))) jours.add(m.jour);
+    for (const r of S.mbResas) if (r.jour >= t) jours.add(r.jour);
+    for (const c of S.mbCond) if (c.jour >= t) jours.add(c.jour);
+    return [...jours].sort();
+  }
+  const conducteurDe = (jour, bus) => S.mbCond.find((c) => c.jour === jour && c.minibus === bus) || null;
+  const aConduire = (a) => !!(a.m || (a.motif && a.motif !== MB_INDISPO));
+  // Le minibus qui part avec ce match, s'il y en a un.
+  function minibusDuMatch(m) {
+    const res = [];
+    for (const [bus, a] of attributionMinibus(m.jour)) if (a.m && a.m.id === m.id) res.push(bus);
+    return res;
+  }
+
+  function trajetHtml(a) {
+    if (a.m) {
+      const m = a.m;
+      return `<a href="#/match/${m.id}"><b>${esc(titreCourt(m))}</b> ${esc(adversaireTexte(m))}</a><span class="discret">${[m.heure ? hm(m.heure) : '', kmTexte(m)].filter(Boolean).map(esc).join(' · ')}</span>`;
+    }
+    if (a.motif === MB_INDISPO) return `<span class="discret">${tr('Indisponible')}</span>`;
+    if (a.motif) return `<span>${esc(a.motif)}</span>`;
+    return `<span class="discret">${tr(a.auto ? 'Pas de déplacement ce jour-là' : 'Libre')}</span>`;
+  }
+  function ligneBus(jour, b, a) {
+    const cle = `${jour}|${b.id}`;
+    if (isDir() && S.mbEdit === cle) return formResaBus(jour, b, a);
+    const c = conducteurDe(jour, b.id);
+    let h = `<div class="bus"><div class="bus-tete"><b class="bus-nom">${IC.bus}${esc(b.nom || b.id)}</b>${a.choisi ? `<span class="badge gris">${tr('choisi par un dirigeant')}</span>` : a.m ? `<span class="tag">${tr('automatique')}</span>` : ''}</div>
+      <div class="bus-trajet">${trajetHtml(a)}</div>`;
+    if (aConduire(a) || c) {
+      if (c) {
+        h += `<p class="bus-cond">${tr('Conducteur : {p}', { p: esc(nomDe(c.user_id)) })}${c.user_id === S.me.id || isDir() ? ` <button class="lien" data-act="mb-retirer" data-jour="${jour}" data-bus="${esc(b.id)}">${tr('retirer')}</button>` : ''}</p>`;
+      } else {
+        h += `<p class="bus-cond manque">${tr('Conducteur recherché')}</p><div class="boutons">`;
+        if (permisOk(S.me.id)) h += `<button class="btn petit" data-act="mb-conduire" data-jour="${jour}" data-bus="${esc(b.id)}">${tr('Je conduis')}</button>`;
+        else h += `<a class="btn sec petit" href="#/minibus/permis">${tr(monPermis() ? 'Permis en attente de vérification' : 'Envoyer mon permis pour conduire')}</a>`;
+        h += '</div>';
+        if (isDir()) {
+          const dispo = comptesValides().filter((p) => permisOk(p.id));
+          h += dispo.length ? `<div class="ajout"><select aria-label="${tr('Conducteur')}"><option value="">${tr('Choisir un conducteur…')}</option>${dispo.map((p) => opt(p.id, nomComplet(p), '')).join('')}</select>
+            <button class="btn sec petit" data-act="mb-conduire-autre" data-jour="${jour}" data-bus="${esc(b.id)}">${tr('Ajouter')}</button></div>`
+            : `<p class="discret petit-texte">${tr("Personne n'a encore de permis vérifié.")}</p>`;
+        }
+      }
+    }
+    if (isDir()) h += `<div class="boutons"><button class="lien" data-act="mb-changer" data-cle="${esc(cle)}">${tr('Changer')}</button></div>`;
+    return `${h}</div>`;
+  }
+  function formResaBus(jour, b, a) {
+    const r = S.mbResas.find((x) => x.jour === jour && x.minibus === b.id);
+    const matchs = S.matchs.filter((m) => m.jour === jour).sort(cmpMatch);
+    const actuel = !r ? 'auto' : r.match_id ? `m:${r.match_id}` : r.motif === MB_INDISPO ? 'indispo' : 'autre';
+    return `<form class="bus bus-edit" data-form="mb-resa" data-jour="${jour}" data-bus="${esc(b.id)}"><div class="bus-tete"><b class="bus-nom">${IC.bus}${esc(b.nom || b.id)}</b></div>
+      <label class="champ"><span>${tr('Ce jour-là, le minibus part avec')}</span><select name="choix" data-change="mb-choix">
+        ${opt('auto', tr(S.mbReg.jours.includes(isoJour(jour)) ? 'Automatique (le plus lointain)' : 'Personne (libre)'), actuel)}
+        ${matchs.length ? `<optgroup label="${tr('Matchs et rendez-vous du jour')}">${matchs.map((m) => opt(`m:${m.id}`, `${titreCourt(m)} ${adversaireTexte(m)}${m.km != null ? ` (${tr('≈ {n} km', { n: m.km })})` : ''}`, actuel)).join('')}</optgroup>` : ''}
+        ${opt('autre', tr('Réservé pour autre chose…'), actuel)}${opt('indispo', tr('Indisponible (garage, panne…)'), actuel)}</select></label>
+      <label class="champ mb-motif"${actuel === 'autre' ? '' : ' hidden'}><span>${tr('Pour quoi ?')}</span><input name="motif" maxlength="80" value="${esc(r && actuel === 'autre' ? r.motif : '')}" placeholder="${tr('Ex. : tournoi des U11 à Vichy')}"></label>
+      <div class="boutons"><button class="btn petit">${tr('Enregistrer')}</button><button type="button" class="btn sec petit" data-act="mb-changer" data-cle="">${tr('Annuler')}</button></div></form>`;
+  }
+
+  function vueMinibus(r) {
+    if (r.a === 'permis') setTimeout(() => { const c = document.getElementById('mb-permis'); if (c) c.scrollIntoView({ block: 'start' }); }, 0);
+    const bus = busActifs();
+    const jours = S.mbReg.jours.slice().sort();
+    const nomsJours = jours.map((j) => (anglais() ? tr(JOURS_SEMAINE[j - 1]) : tr(JOURS_SEMAINE[j - 1]).toLowerCase()));
+    let h = `<section class="carte"><p class="discret">${bus.length > 1
+      ? tr('Les minibus partent automatiquement avec les deux déplacements les plus lointains du jour ({j}). Un dirigeant peut changer.', { j: nomsJours.join(', ') || tr('aucun jour') })
+      : tr('Le minibus part automatiquement avec le déplacement le plus lointain du jour ({j}). Un dirigeant peut changer.', { j: nomsJours.join(', ') || tr('aucun jour') })}</p></section>`;
+    const liste = joursMinibus(6);
+    if (!liste.length) h += `<div class="vide">${tr('Aucun déplacement prévu dans les six prochaines semaines.')}</div>`;
+    for (const j of liste) {
+      const att = attributionMinibus(j);
+      h += `<h3 class="titre-section">${esc(jourLong(j))}</h3><section class="carte">${bus.map((b) => ligneBus(j, b, att.get(b.id))).join('')}</section>`;
+    }
+    if (isDir()) {
+      h += `<form class="carte" data-form="mb-autre-date"><h3>${tr('Réserver un minibus pour une autre date')}</h3>
+        <div class="deux"><label class="champ"><span>${tr('Date')}</span><input type="date" name="jour" required min="${today()}" value="${today()}"></label>
+        <label class="champ"><span>${tr('Minibus')}</span><select name="minibus">${bus.map((b) => opt(b.id, b.nom || b.id, '')).join('')}</select></label></div>
+        <label class="champ"><span>${tr('Pour quoi ?')}</span><input name="motif" required maxlength="80" placeholder="${tr('Ex. : tournoi des U11 à Vichy')}"></label>
+        <button class="btn sec">${tr('Réserver')}</button></form>`;
+    }
+    h += carteMonPermis();
+    h += carteMesFrais();
+    if (isDir()) h += cartesMinibusDirigeants();
+    return { titre: tr('Minibus'), html: h, apres: () => { completerKm(); } };
+  }
+
+  function carteMonPermis() {
+    const p = monPermis();
+    let h = `<section class="carte" id="mb-permis"><h3>${tr('Mon permis de conduire')}</h3>`;
+    if (!p) h += `<p>${tr('Pour conduire un minibus, envoyez une photo de votre permis. Un dirigeant la vérifie ; seuls vous et les dirigeants la voyez.')}</p>`;
+    else if (!p.verifie) h += `<p>${tr('Envoyé le {d}, en attente de vérification par un dirigeant.', { d: esc(fDate.format(new Date(p.envoye_le))) })}</p>`;
+    else h += `<p class="ok-permis">${tr('Vérifié le {d} : vous pouvez conduire les minibus.', { d: esc(fDate.format(new Date(p.verifie_le))) })}</p>`;
+    h += `<div class="boutons"><label class="btn${p ? ' sec' : ''} petit fichier">${tr(p ? 'Remplacer la photo' : 'Envoyer la photo du permis')}<input type="file" accept="image/*" data-change="permis-fichier" hidden></label>
+      ${p ? `<button class="btn sec petit" data-act="voir-doc" data-chemin="${esc(p.fichier)}" data-titre="${esc(tr('Permis de conduire'))}">${tr('Voir')}</button>
+      <button class="btn danger petit" data-act="permis-suppr">${tr('Supprimer')}</button>` : ''}</div></section>`;
+    return h;
+  }
+
+  function carteMesFrais() {
+    const miens = S.frais.filter((f) => f.user_id === S.me.id).sort((a, b) => b.cree_le.localeCompare(a.cree_le));
+    let h = `<section class="carte"><h3>${tr("Mes tickets d'essence")}</h3>`;
+    if (S.fraisForm) {
+      h += `<form data-form="frais" class="frais-form">
+        <label class="champ"><span>${tr('Photo du ticket')}</span><input type="file" name="photo" accept="image/*" required></label>
+        <div class="deux"><label class="champ"><span>${tr('Montant (€)')}</span><input type="number" name="montant" required min="0.01" max="1000" step="0.01" inputmode="decimal"></label>
+        <label class="champ"><span>${tr('Date du ticket')}</span><input type="date" name="jour" required max="${today()}" value="${today()}"></label></div>
+        <label class="champ"><span>${tr('Minibus')}</span><select name="minibus">${opt('', tr('Autre véhicule ou non précisé'), '')}${busActifs().map((b) => opt(b.id, b.nom || b.id, '')).join('')}</select></label>
+        <label class="champ"><span>${tr('Infos (facultatif)')}</span><input name="note" maxlength="300" placeholder="${tr('Ex. : plein avant le déplacement à Moulins')}"></label>
+        <div class="boutons"><button class="btn">${tr('Demander le remboursement')}</button><button type="button" class="btn sec" data-act="frais-form" data-val="">${tr('Annuler')}</button></div></form>`;
+    } else {
+      h += `<p class="discret">${tr("Envoyez la photo de votre ticket : un dirigeant vous rembourse et vous voyez ici où en est votre demande.")}</p>
+        <button class="btn petit" data-act="frais-form" data-val="1">${tr('Demander un remboursement')}</button>`;
+    }
+    if (miens.length) h += `<ul class="liste frais-liste">${miens.map((f) => ligneFrais(f, false)).join('')}</ul>`;
+    return `${h}</section>`;
+  }
+  function etatFrais(f) {
+    if (f.statut === 'rembourse') return `<span class="tag">${tr('Remboursé le {d}', { d: esc(fDate.format(new Date(f.traite_le))) })}</span>`;
+    if (f.statut === 'refuse') return `<span class="badge ext">${tr('Refusé')}</span>`;
+    return `<span class="badge gris">${tr('En attente')}</span>`;
+  }
+  function ligneFrais(f, pourDir) {
+    return `<li><div class="ligne frais-ligne"><span class="nom"><b>${esc(euros(f.montant))}</b> · ${esc(jourCourt(f.jour))}${f.minibus ? ` · ${esc(nomBus(f.minibus))}` : ''}
+      ${pourDir ? `<small>${esc(nomDe(f.user_id))}</small>` : ''}${f.note ? `<small>${esc(f.note)}</small>` : ''}${f.reponse ? `<small>${tr('Réponse : {r}', { r: esc(f.reponse) })}</small>` : ''}</span>
+      <span class="frais-droite">${etatFrais(f)}
+      <button class="lien" data-act="voir-doc" data-chemin="${esc(f.fichier)}" data-titre="${esc(tr('Ticket de {p}', { p: nomDe(f.user_id) }))}">${tr('ticket')}</button>
+      ${!pourDir && f.statut === 'demande' ? `<button class="lien" data-act="frais-suppr" data-id="${f.id}">${tr('annuler')}</button>` : ''}</span></div>
+      ${pourDir && f.statut === 'demande' ? `<form class="frais-traiter" data-form="frais-traiter" data-id="${f.id}"><input name="reponse" maxlength="300" placeholder="${tr('Message (facultatif)')}" aria-label="${tr('Message (facultatif)')}">
+        <button class="btn petit" name="statut" value="rembourse">${tr('Remboursé')}</button><button class="btn sec petit" name="statut" value="refuse">${tr('Refuser')}</button></form>` : ''}</li>`;
+  }
+
+  function cartesMinibusDirigeants() {
+    const attente = S.permis.filter((p) => !p.verifie);
+    const verifies = S.permis.filter((p) => p.verifie).map((p) => nomDe(p.user_id)).sort((a, b) => a.localeCompare(b, 'fr'));
+    let h = `<h3 class="titre-section">${tr('Gestion des minibus')}</h3>`;
+    h += `<section class="carte"><h3>${tr('Permis à vérifier')}${attente.length ? ` <span class="compte">${attente.length}</span>` : ''}</h3>`;
+    h += attente.length ? `<ul class="liste">${attente.map((p) => `<li><div class="ligne"><span class="nom">${esc(nomDe(p.user_id))}<small>${tr('Envoyé le {d}', { d: esc(fDate.format(new Date(p.envoye_le))) })}</small></span>
+        <button class="btn sec petit" data-act="voir-doc" data-chemin="${esc(p.fichier)}" data-titre="${esc(tr('Permis de {p}', { p: nomDe(p.user_id) }))}">${tr('Voir')}</button>
+        <button class="btn petit" data-act="permis-verifier" data-id="${p.user_id}" data-val="1">${tr('Vérifié')}</button></div></li>`).join('')}</ul>`
+      : `<p class="discret">${tr('Aucun permis en attente.')}</p>`;
+    h += `<p class="discret petit-texte">${verifies.length ? tr('Permis vérifiés : {n}.', { n: esc(verifies.join(', ')) }) : tr("Aucun permis vérifié pour l'instant.")}</p>`;
+    if (S.permis.some((p) => p.verifie)) {
+      h += `<details class="mb-details"><summary>${tr('Revoir un permis vérifié')}</summary><ul class="liste">${S.permis.filter((p) => p.verifie).map((p) => `<li><div class="ligne"><span class="nom">${esc(nomDe(p.user_id))}<small>${tr('Vérifié le {d} par {p}', { d: esc(fDate.format(new Date(p.verifie_le))), p: esc(nomDe(p.verifie_par)) })}</small></span>
+        <button class="btn sec petit" data-act="voir-doc" data-chemin="${esc(p.fichier)}" data-titre="${esc(tr('Permis de {p}', { p: nomDe(p.user_id) }))}">${tr('Voir')}</button>
+        <button class="lien" data-act="permis-verifier" data-id="${p.user_id}" data-val="">${tr('retirer la vérification')}</button></div></li>`).join('')}</ul></details>`;
+    }
+    h += '</section>';
+    const enAttente = S.frais.filter((f) => f.statut === 'demande').sort((a, b) => a.cree_le.localeCompare(b.cree_le));
+    const debutSaison = `${new Date().getMonth() >= 6 ? new Date().getFullYear() : new Date().getFullYear() - 1}-07-01`;
+    const rembourse = S.frais.filter((f) => f.statut === 'rembourse' && f.jour >= debutSaison).reduce((s, f) => s + Number(f.montant), 0);
+    h += `<section class="carte"><h3>${tr("Remboursements d'essence")}${enAttente.length ? ` <span class="compte">${enAttente.length}</span>` : ''}</h3>
+      <p class="discret">${tr('En attente : {a}. Remboursé depuis le 1er juillet : {r}.', { a: esc(euros(enAttente.reduce((s, f) => s + Number(f.montant), 0))), r: esc(euros(rembourse)) })}</p>`;
+    h += enAttente.length ? `<ul class="liste frais-liste">${enAttente.map((f) => ligneFrais(f, true)).join('')}</ul>` : `<p class="discret">${tr('Aucune demande en attente.')}</p>`;
+    const traites = S.frais.filter((f) => f.statut !== 'demande').sort((a, b) => (b.traite_le || '').localeCompare(a.traite_le || '')).slice(0, 30);
+    if (traites.length) h += `<details class="mb-details"><summary>${tr('Demandes traitées')}</summary><ul class="liste frais-liste">${traites.map((f) => ligneFrais(f, true)).join('')}</ul></details>`;
+    h += '</section>';
+    h += `<section class="carte"><h3>${tr('Attribution automatique')}</h3><p class="discret">${tr('Les jours où les minibus partent tout seuls avec les déplacements les plus lointains :')}</p>
+      <div class="jours-mb">${JOURS_SEMAINE.map((nom, i) => `<label class="coche"><input type="checkbox" data-change="mb-jour" value="${i + 1}"${S.mbReg.jours.includes(i + 1) ? ' checked' : ''}> <span>${tr(nom)}</span></label>`).join('')}</div></section>`;
+    return h;
+  }
+
+  // Résumé pour l'accueil : les minibus des 7 prochains jours.
+  function carteMinibusAccueil() {
+    const t = today();
+    const lignes = [];
+    for (const j of joursMinibus(1).filter((x) => x <= addDays(t, 7))) {
+      for (const [bus, a] of attributionMinibus(j)) {
+        if (!aConduire(a)) continue;
+        const c = conducteurDe(j, bus);
+        lignes.push(`<a class="besoin-ligne" href="#/minibus"><div><b>${esc(nomBus(bus))}</b> · ${esc(jourCourt(j))}<br>
+          <span class="discret">${a.m ? `${esc(titreCourt(a.m))} ${esc(adversaireTexte(a.m))}` : esc(a.motif)}</span></div>
+          <span class="${c ? 'ok' : 'manque'} petit-etat">${c ? esc(prenomDe(c.user_id)) : tr('Conducteur recherché')}</span></a>`);
+      }
+    }
+    if (!lignes.length) return '';
+    return `<h3 class="titre-section">${tr('Minibus')}<a class="lien" href="#/minibus">${tr('Tout voir')}</a></h3><section class="carte">${lignes.join('')}</section>`;
+  }
+  function carteMinibusMatch(m) {
+    if (m.jour < today() || !deplacement(m)) return '';
+    const bus = minibusDuMatch(m);
+    if (!bus.length) return '';
+    return `<section class="carte"><h3>${tr('Minibus')}</h3>${bus.map((b) => {
+      const c = conducteurDe(m.jour, b);
+      return `<p><b>${esc(nomBus(b))}</b> ${tr('part avec cette équipe.')} ${c ? tr('Conducteur : {p}', { p: esc(nomDe(c.user_id)) }) : `<span class="manque">${tr('Conducteur recherché')}</span>`}</p>`;
+    }).join('')}<a class="btn sec petit" href="#/minibus">${tr('Voir les minibus')}</a></section>`;
+  }
+
+  // Distance des déplacements : calculée depuis l'adresse du lieu (Géoplateforme de l'IGN, service public gratuit),
+  // à vol d'oiseau depuis le stade de la Moutte, et enregistrée sur le match par un coach ou un dirigeant.
+  const kmEntre = (a, b) => {
+    const r = Math.PI / 180;
+    const h = Math.sin((b[0] - a[0]) * r / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin((b[1] - a[1]) * r / 2) ** 2;
+    return Math.round(2 * 6371 * Math.asin(Math.sqrt(h)));
+  };
+  async function kmDuLieu(lieu) {
+    const parts = String(lieu || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const cp = /\b(\d{5})\s+(.+)$/.exec(parts[parts.length - 1] || '');
+    if (!cp) return null;
+    const essais = [];
+    if (parts.length >= 3) essais.push(`q=${enc(parts.slice(1).join(' '))}&postcode=${cp[1]}`);
+    essais.push(`q=${enc(`${cp[1]} ${cp[2]}`)}&postcode=${cp[1]}&type=municipality`);
+    for (const e of essais) {
+      const rep = await fetch(`https://data.geopf.fr/geocodage/search?${e}&limit=1`);
+      if (!rep.ok) continue;
+      const f = ((await rep.json()).features || [])[0];
+      if (f && f.properties && f.properties.score >= 0.4) {
+        const [lon, lat] = f.geometry.coordinates;
+        return kmEntre(STADE_GPS, [lat, lon]);
+      }
+    }
+    return null;
+  }
+  let kmEnCours = false;
+  async function completerKm() {
+    if (kmEnCours || CFG.demo) return;
+    const t = today();
+    const aFaire = S.matchs.filter((m) => m.km == null && deplacement(m) && m.jour >= t && /\b\d{5}\s/.test(m.lieu || '') && isCoach(m.categorie)).slice(0, 25);
+    if (!aFaire.length) return;
+    kmEnCours = true;
+    let cache = {};
+    try { cache = JSON.parse(stock.get('scsp.km') || '{}'); } catch (e) { cache = {}; }
+    let change = false;
+    try {
+      for (const m of aFaire) {
+        let km = cache[m.lieu];
+        if (km === undefined) {
+          try { km = await kmDuLieu(m.lieu); } catch (e) { km = undefined; }
+          if (km === undefined) continue;
+          cache[m.lieu] = km;
+        }
+        if (km == null) continue;
+        try {
+          await q(sb.from('matchs').update({ km }).eq('id', m.id).select('id').single());
+          m.km = km;
+          change = true;
+        } catch (e) { /* un autre l'a peut-être fait : on verra au prochain chargement */ }
+      }
+    } finally {
+      stock.set('scsp.km', JSON.stringify(cache));
+      kmEnCours = false;
+    }
+    if (change && route().nom === 'minibus') rendu();
+  }
+
+  // Permis et tickets : photos dans le stockage privé « documents », vues dans une visionneuse simple.
+  async function envoyerDocument(sorte, fichier) {
+    const { blob } = await reduirePhoto(fichier);
+    const chemin = `${S.me.id}/${sorte}/${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.jpg`;
+    await q(sb.storage.from('documents').upload(chemin, blob, { contentType: 'image/jpeg', upsert: false }));
+    return chemin;
+  }
+  async function voirDocument(chemin, titre) {
+    const d = await q(sb.storage.from('documents').createSignedUrl(chemin, 120));
+    let box = document.getElementById('doc-visio');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'doc-visio';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      document.body.appendChild(box);
+    }
+    box.setAttribute('aria-label', titre || tr('Document'));
+    box.innerHTML = `<div class="visio-haut"><div class="visio-info"><b>${esc(titre || '')}</b><span>${tr('Visible de la personne et des dirigeants seulement')}</span></div>
+      <button class="ic" data-act="doc-fermer" aria-label="${tr('Fermer')}">${IC.fermer}</button></div>
+      <div class="visio-image" data-act="doc-fermer"><img alt="${esc(titre || tr('Document'))}" src="${esc(d.signedUrl)}"></div>`;
+    document.body.classList.add('visio-ouverte');
+    S.docOuvert = location.hash;
+  }
+  function fermerDocument() {
+    const box = document.getElementById('doc-visio');
+    if (box) box.remove();
+    S.docOuvert = null;
+    if (!document.getElementById('visio')) document.body.classList.remove('visio-ouverte');
+  }
+  // Mes documents, effacés avec mon compte.
+  async function effacerMesDocuments() {
+    const chemins = [];
+    for (const sorte of ['permis', 'frais']) {
+      const l = await q(sb.storage.from('documents').list(`${S.me.id}/${sorte}`, { limit: 1000 })).catch(() => []);
+      for (const f of l || []) if (f && f.name) chemins.push(`${S.me.id}/${sorte}/${f.name}`);
+    }
+    for (let i = 0; i < chemins.length; i += 100) await q(sb.storage.from('documents').remove(chemins.slice(i, i + 100)));
   }
 
   /* ---------- Équipes ---------- */
@@ -2076,6 +2451,12 @@
       const n = annoncesEnCours().length;
       h += `<a class="carte retours-lien" href="#/gestion-annonces"><span class="ri ri-annonce">${IC.annonce}</span><span class="nom"><b>${tr("Annonces à l'ouverture")}</b><small>${n ? tr('{n} en cours', { n: pluriel(n, 'annonce') }) : tr('Aucune en cours')}</small></span></a>`;
       h += `<a class="carte retours-lien" href="#/gestion-groupes"><span class="ri ri-groupe">${IC.team}</span><span class="nom"><b>${tr('Groupes de discussion')}</b><small>${S.groupes.length ? pluriel(S.groupes.length, 'groupe') : tr('Aucun groupe')} · ${tr('créer un groupe et choisir ses membres')}</small></span></a>`;
+    }
+    if (S.minibus.length) {
+      const np = S.permis.filter((p) => !p.verifie).length;
+      const nf = S.frais.filter((f) => f.statut === 'demande').length;
+      const quoi = [np ? tr('{n} permis à vérifier', { n: np }) : '', nf ? tr('{n} à traiter', { n: pluriel(nf, 'remboursement') }) : ''].filter(Boolean);
+      h += `<a class="carte retours-lien" href="#/minibus"><span class="ri ri-bus">${IC.bus}</span><span class="nom"><b>${tr('Minibus')}</b><small>${quoi.length ? esc(quoi.join(' · ')) : tr('réservations, permis et remboursements')}</small></span>${np + nf ? `<b class="pastille-n">${np + nf}</b>` : ''}</a>`;
     }
     if (attente.length) {
       h += `<h3 class="titre-section">${tr('Comptes à valider')} (${attente.length})</h3>`;
@@ -2425,6 +2806,7 @@
       if (domicile !== existant.domicile) patch.domicile = domicile;
       if (/^(oui|non)$/i.test(v('arbitre_designe')) && complet.arbitre_designe !== existant.arbitre_designe) patch.arbitre_designe = complet.arbitre_designe;
       if ('buts_pour' in complet) { champ('buts_pour', complet.buts_pour); champ('buts_contre', complet.buts_contre); }
+      if ('lieu' in patch) patch.km = null;
       if (Object.keys(patch).length) plan.maj.push({ id: existant.id, nom: `${titreCourt(existant)} ${jourCourt(existant.jour)}`, patch });
       else plan.inchanges += 1;
     });
@@ -2491,7 +2873,7 @@
       <label class="champ"><span>${tr('Nouveau mot de passe (8 caractères minimum)')}</span><input type="password" name="mdp" minlength="8" required autocomplete="new-password"></label>
       <button class="btn sec">${tr('Changer')}</button></form>
       <section class="carte"><h3>${tr('Mes données')}</h3>
-      <p class="discret">${tr("Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Votre téléphone, si vous le donnez, est visible des dirigeants et des coachs de vos catégories (et des membres de vos équipes si vous êtes coach). Les discussions d'une catégorie ou d'un groupe ne sont lues que par leurs membres, et une discussion privée seulement par vous deux (pas même par les administrateurs). Si vous activez les notifications, l'adresse technique de ce téléphone est gardée pour vous les envoyer ; elle est effacée quand vous les coupez ou vous déconnectez. Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.")}</p>
+      <p class="discret">${tr("Vos nom, prénom et email sont visibles des dirigeants ; votre nom est visible des membres du club. Votre téléphone, si vous le donnez, est visible des dirigeants et des coachs de vos catégories (et des membres de vos équipes si vous êtes coach). Les discussions d'une catégorie ou d'un groupe ne sont lues que par leurs membres, et une discussion privée seulement par vous deux (pas même par les administrateurs). Si vous activez les notifications, l'adresse technique de ce téléphone est gardée pour vous les envoyer ; elle est effacée quand vous les coupez ou vous déconnectez. La photo de votre permis et vos tickets d'essence, si vous les envoyez, ne sont vus que par vous et les dirigeants ; ils sont effacés avec votre compte. Les données sont hébergées en Europe (Supabase, Paris) et ne sont jamais revendues.")}</p>
       <div class="boutons"><button class="btn sec" data-act="deconnexion">${tr('Se déconnecter')}</button><button class="btn danger" data-act="suppr-compte">${tr('Supprimer mon compte')}</button></div></section>
       <p class="version">${tr('Appli SCSP')} v${VERSION} · Ensemble, tout devient possible</p>`;
     return { titre: tr('Mon profil'), html: h, apres: () => { majEtatNotifs(); } };
@@ -2849,6 +3231,63 @@
       toast('Merci ! Vous êtes inscrit.');
       rendu();
     }),
+    // Minibus
+    'mb-changer': (el) => { S.mbEdit = el.dataset.cle || null; rendu(); },
+    'mb-conduire': (el) => run(el, async () => {
+      const c = await q(sb.from('minibus_conducteurs').insert({ jour: el.dataset.jour, minibus: el.dataset.bus }).select('jour,minibus,user_id').single());
+      S.mbCond = S.mbCond.filter((x) => !(x.jour === c.jour && x.minibus === c.minibus)).concat(c);
+      toast(tr('Merci ! Vous conduisez {b}.', { b: nomBus(c.minibus) }));
+      rendu();
+    }),
+    'mb-conduire-autre': (el) => {
+      const sel = el.parentElement.querySelector('select');
+      if (!sel.value) { toast('Choisissez une personne', 'err'); return; }
+      run(el, async () => {
+        const c = await q(sb.from('minibus_conducteurs').insert({ jour: el.dataset.jour, minibus: el.dataset.bus, user_id: sel.value }).select('jour,minibus,user_id').single());
+        S.mbCond = S.mbCond.filter((x) => !(x.jour === c.jour && x.minibus === c.minibus)).concat(c);
+        toast('Conducteur inscrit');
+        rendu();
+      });
+    },
+    'mb-retirer': (el) => {
+      if (!demander('Retirer ce conducteur ?')) return;
+      run(el, async () => {
+        await q(sb.from('minibus_conducteurs').delete().eq('jour', el.dataset.jour).eq('minibus', el.dataset.bus));
+        S.mbCond = S.mbCond.filter((x) => !(x.jour === el.dataset.jour && x.minibus === el.dataset.bus));
+        rendu();
+      });
+    },
+    'voir-doc': (el) => run(el, () => voirDocument(el.dataset.chemin, el.dataset.titre)),
+    'doc-fermer': () => fermerDocument(),
+    'permis-suppr': (el) => {
+      const p = monPermis();
+      if (!p || !demander("Supprimer la photo de votre permis ? Vous ne pourrez plus conduire les minibus tant qu'un dirigeant n'aura pas vérifié une nouvelle photo.")) return;
+      run(el, async () => {
+        await q(sb.from('permis').delete().eq('user_id', S.me.id));
+        try { await q(sb.storage.from('documents').remove([p.fichier])); } catch (e) { /* déjà effacée */ }
+        S.permis = S.permis.filter((x) => x.user_id !== S.me.id);
+        toast('Photo du permis supprimée');
+        rendu();
+      });
+    },
+    'permis-verifier': (el) => run(el, async () => {
+      await q(sb.from('permis').update({ verifie: !!el.dataset.val }).eq('user_id', el.dataset.id).select('user_id').single());
+      await reload('mbDocs');
+      toast(el.dataset.val ? 'Permis vérifié' : 'Vérification retirée');
+      rendu();
+    }),
+    'frais-form': (el) => { S.fraisForm = !!el.dataset.val; rendu(); },
+    'frais-suppr': (el) => {
+      const f = S.frais.find((x) => x.id === el.dataset.id);
+      if (!f || !demander('Annuler cette demande de remboursement ?')) return;
+      run(el, async () => {
+        await q(sb.from('frais').delete().eq('id', f.id));
+        try { await q(sb.storage.from('documents').remove([f.fichier])); } catch (e) { /* déjà effacé */ }
+        S.frais = S.frais.filter((x) => x.id !== f.id);
+        toast('Demande annulée');
+        rendu();
+      });
+    },
     'postes-modifier': (el) => { S.postesEdit = el.dataset.id; rendu(); },
     'postes-fini': () => { S.postesEdit = null; rendu(); },
     'poste-places': (el) => {
@@ -3048,6 +3487,7 @@
     'suppr-compte': (el) => {
       if (!demander('Supprimer définitivement votre compte ? Vos messages et inscriptions seront effacés. Cette action est irréversible.')) return;
       run(el, async () => {
+        try { await effacerMesDocuments(); } catch (e) { /* le compte est supprimé quand même */ }
         await q(sb.rpc('supprimer_mon_compte'));
         await sb.auth.signOut();
         arreter();
@@ -3059,6 +3499,69 @@
   };
 
   const FORM = {
+    'mb-resa': (f) => {
+      const { jour, bus } = f.dataset;
+      const choix = f.elements.choix.value;
+      const motif = String(f.elements.motif.value || '').replace(/\s+/g, ' ').trim();
+      if (choix === 'autre' && !motif) { toast('Dites pour quoi le minibus est réservé', 'err'); f.elements.motif.focus(); return; }
+      busy(f, async () => {
+        if (choix === 'auto') await q(sb.from('minibus_resas').delete().eq('jour', jour).eq('minibus', bus));
+        else {
+          const row = { jour, minibus: bus, match_id: choix.startsWith('m:') ? choix.slice(2) : null, motif: choix === 'autre' ? motif.slice(0, 80) : choix === 'indispo' ? MB_INDISPO : '' };
+          await q(sb.from('minibus_resas').upsert(row, { onConflict: 'jour,minibus' }));
+        }
+        await reload('minibus');
+        S.mbEdit = null;
+        toast('Enregistré');
+        rendu();
+      });
+    },
+    'mb-autre-date': (f) => {
+      const jour = f.elements.jour.value;
+      const minibus = f.elements.minibus.value;
+      const motif = String(f.elements.motif.value || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!jour || !minibus || !motif) return;
+      if (jour < today()) { toast('Cette date est passée', 'err'); return; }
+      busy(f, async () => {
+        await q(sb.from('minibus_resas').upsert({ jour, minibus, match_id: null, motif }, { onConflict: 'jour,minibus' }));
+        await reload('minibus');
+        toast(tr('{b} réservé le {d}', { b: nomBus(minibus), d: jourCourt(jour) }));
+        rendu();
+      });
+    },
+    // Ticket d'essence : la photo d'abord, puis la demande ; si la demande échoue, la photo est effacée.
+    frais: (f) => {
+      const fichier = f.elements.photo.files && f.elements.photo.files[0];
+      const montant = Math.round(parseFloat(String(f.elements.montant.value).replace(',', '.')) * 100) / 100;
+      const jour = f.elements.jour.value;
+      if (!fichier) { toast('Ajoutez la photo du ticket', 'err'); return; }
+      if (!(montant > 0 && montant <= 1000)) { toast('Montant entre 0,01 et 1 000 €', 'err'); return; }
+      if (!jour || jour > today()) { toast('Date du ticket invalide', 'err'); return; }
+      busy(f, async () => {
+        const chemin = await envoyerDocument('frais', fichier);
+        try {
+          await q(sb.from('frais').insert({ jour, montant, fichier: chemin, minibus: f.elements.minibus.value || null, note: String(f.elements.note.value || '').trim().slice(0, 300) }).select('id').single());
+        } catch (e) {
+          try { await q(sb.storage.from('documents').remove([chemin])); } catch (e2) { /* tant pis */ }
+          throw e;
+        }
+        await reload('mbDocs');
+        S.fraisForm = false;
+        toast('Demande envoyée : un dirigeant va la traiter.');
+        rendu();
+      });
+    },
+    'frais-traiter': (f, e) => {
+      const statut = e && e.submitter && e.submitter.value;
+      if (!['rembourse', 'refuse'].includes(statut)) return;
+      const reponse = String(f.elements.reponse.value || '').trim().slice(0, 300);
+      run(e.submitter, async () => {
+        await q(sb.from('frais').update({ statut, reponse }).eq('id', f.dataset.id).select('id').single());
+        await reload('mbDocs');
+        toast(statut === 'rembourse' ? 'Marqué remboursé' : 'Demande refusée');
+        rendu();
+      });
+    },
     'poste-ajouter': (f) => {
       const m = parId(S.matchs, f.dataset.id);
       if (!m) return;
@@ -3287,6 +3790,11 @@
         buts_pour: nb('buts_pour'), buts_contre: nb('buts_contre'), note: val('note'), maj_le: new Date().toISOString(),
       };
       if ((row.buts_pour == null) !== (row.buts_contre == null)) { toast('Indiquez les deux scores, ou aucun', 'err'); return; }
+      // Distance : celle saisie ; si le lieu change sans nouvelle distance, elle sera recalculée.
+      const avant = f.dataset.id ? parId(S.matchs, f.dataset.id) : null;
+      row.km = e.km ? nb('km') : null;
+      if (avant && row.lieu !== avant.lieu && row.km === avant.km) row.km = null;
+      if (row.km != null && row.km > 2000) row.km = 2000;
       busy(f, async () => {
         const id = f.dataset.id;
         const res = id
@@ -3370,6 +3878,42 @@
   };
 
   const CHG = {
+    'mb-choix': (el) => {
+      const motif = el.closest('form').querySelector('.mb-motif');
+      motif.hidden = el.value !== 'autre';
+      if (!motif.hidden) motif.querySelector('input').focus();
+    },
+    'mb-jour': (el) => {
+      const jours = [...document.querySelectorAll('input[data-change=mb-jour]:checked')].map((x) => Number(x.value)).sort();
+      run(el, async () => {
+        await q(sb.from('minibus_reglages').update({ jours }).eq('id', 1).select('jours').single());
+        S.mbReg = { jours };
+        toast('Jours enregistrés');
+        rendu();
+      });
+    },
+    // Photo du permis : envoyée, puis la fiche pointe vers elle (à vérifier de nouveau) ; l'ancienne est effacée.
+    'permis-fichier': async (el) => {
+      const fichier = el.files && el.files[0];
+      el.value = '';
+      if (!fichier) return;
+      const bouton = el.closest('label');
+      await run(bouton, async () => {
+        const avant = monPermis();
+        const chemin = await envoyerDocument('permis', fichier);
+        try {
+          if (avant) await q(sb.from('permis').update({ fichier: chemin }).eq('user_id', S.me.id).select('user_id').single());
+          else await q(sb.from('permis').insert({ fichier: chemin }).select('user_id').single());
+        } catch (e) {
+          try { await q(sb.storage.from('documents').remove([chemin])); } catch (e2) { /* tant pis */ }
+          throw e;
+        }
+        if (avant && avant.fichier !== chemin) { try { await q(sb.storage.from('documents').remove([avant.fichier])); } catch (e) { /* déjà effacée */ } }
+        await reload('mbDocs');
+        toast('Permis envoyé : un dirigeant va le vérifier.');
+        rendu();
+      });
+    },
     'poste-choix': (el) => {
       const libre = el.closest('form').querySelector('.poste-libre');
       libre.hidden = el.value !== 'autre';
@@ -3463,6 +4007,7 @@
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && document.getElementById('annonce-pop')) { fermerAnnonces(); return; }
+    if (e.key === 'Escape' && document.getElementById('doc-visio')) { fermerDocument(); return; }
     const choix = document.getElementById('mentions-choix');
     if (e.key === 'Escape' && choix && !choix.hidden) { majMentions(null); return; }
     if (visio) {
