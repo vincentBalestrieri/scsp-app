@@ -9,8 +9,9 @@ une seule appli pour les joueurs, les parents, les coachs et les dirigeants.
   pour les messages de ses discussions (réglable dans « Mon profil »).
 - **Calendrier** de toutes les équipes, importé de la FFF, avec résultats.
 - **Convocations** par catégorie : le coach convoque, les parents (ou le joueur) répondent Présent ou Absent.
-- **Bénévoles** : à domicile, buvette, arbitre de touche (foot à 11) et arbitre central si aucun arbitre n'est désigné ;
-  à l'extérieur, arbitre de touche.
+- **Bénévoles** : par défaut, à domicile, buvette, arbitre de touche (foot à 11) et arbitre central si aucun arbitre n'est désigné ;
+  à l'extérieur, arbitre de touche. Le coach de la catégorie ou un dirigeant change les postes d'un match
+  (buvette, arbitres, délégué, goûter, transport ou un poste libre) et leur nombre de places, ou revient aux postes par défaut.
 - **Comptes validés par un dirigeant**, droits par catégorie (joueur, parent, coach).
 
 ## Organisation

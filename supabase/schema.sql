@@ -95,6 +95,49 @@ create table if not exists public.matchs (
 );
 create index if not exists matchs_jour on public.matchs (jour);
 
+-- Postes de bénévoles choisis pour un match par son coach ou un dirigeant :
+-- [{"poste": "Buvette", "places": 2}, …], 12 postes au plus, de 1 à 20 places chacun.
+-- Vide (null) : les postes par défaut (voir postes_requis).
+create or replace function public.postes_valides (j jsonb) returns boolean
+language plpgsql immutable as $$
+declare
+  x jsonb;
+  nom text;
+  vus text[] := '{}';
+begin
+  if j is null then
+    return true;
+  end if;
+  if jsonb_typeof (j) <> 'array' or jsonb_array_length (j) > 12 then
+    return false;
+  end if;
+  for x in select e from jsonb_array_elements (j) e loop
+    if jsonb_typeof (x) <> 'object' or jsonb_typeof (x -> 'poste') is distinct from 'string'
+       or jsonb_typeof (x -> 'places') is distinct from 'number' then
+      return false;
+    end if;
+    if (select count(*) from jsonb_object_keys (x)) <> 2 then
+      return false;
+    end if;
+    nom := x ->> 'poste';
+    if nom <> btrim (nom) or char_length (nom) not between 1 and 40 or nom ~ '[[:cntrl:]]' then
+      return false;
+    end if;
+    if (x ->> 'places') !~ '^[0-9]{1,2}$' or (x ->> 'places')::int not between 1 and 20 then
+      return false;
+    end if;
+    if lower (nom) = any (vus) then
+      return false;
+    end if;
+    vus := vus || lower (nom);
+  end loop;
+  return true;
+end $$;
+
+alter table public.matchs add column if not exists postes jsonb;
+alter table public.matchs drop constraint if exists matchs_postes;
+alter table public.matchs add constraint matchs_postes check (public.postes_valides (postes));
+
 -- Convocations : une ligne par joueur convoqué, avec sa réponse.
 create table if not exists public.convocations (
   match_id uuid not null references public.matchs (id) on delete cascade,
@@ -467,12 +510,14 @@ language sql stable as $$
      and m.competition !~* '(^|[^A-Z0-9])A 8([^0-9]|$)';
 $$;
 
--- Postes de bénévoles demandés pour un match :
--- à domicile : buvette, arbitre de touche, arbitre central si aucun arbitre n'est désigné ;
+-- Postes de bénévoles demandés pour un match : ceux choisis par son coach ou un dirigeant (matchs.postes),
+-- sinon par défaut : à domicile, buvette, arbitre de touche, arbitre central si aucun arbitre n'est désigné ;
 -- à l'extérieur : arbitre de touche.
 create or replace function public.postes_requis (m public.matchs) returns text[]
 language sql stable as $$
   select case
+    when m.postes is not null then
+      array (select e.x ->> 'poste' from jsonb_array_elements (m.postes) with ordinality as e (x, i) order by e.i)
     when m.type = 'Événement' then array['Installation', 'Buvette', 'Rangement']
     when m.type <> 'Match' then case when m.domicile then array['Buvette'] else array[]::text[] end
     else array_remove(array[
@@ -486,6 +531,15 @@ $$;
 create or replace function public.places_poste (p text) returns int
 language sql immutable as $$
   select case p when 'Buvette' then 2 when 'Installation' then 3 when 'Rangement' then 3 else 1 end;
+$$;
+
+-- Places d'un poste pour ce match : celles choisies, sinon le nombre par défaut.
+create or replace function public.places_poste (m public.matchs, p text) returns int
+language sql stable as $$
+  select case
+    when m.postes is null then public.places_poste (p)
+    else coalesce ((select (e ->> 'places')::int from jsonb_array_elements (m.postes) e where e ->> 'poste' = p limit 1), 0)
+  end;
 $$;
 
 -- ---------- Déclencheurs ----------
@@ -529,7 +583,7 @@ begin
     raise exception 'Ce poste n''est pas demandé pour ce match';
   end if;
   select count(*) into n from public.benevolat where match_id = new.match_id and poste = new.poste;
-  if n >= public.places_poste (new.poste) then
+  if n >= public.places_poste (m, new.poste) then
     raise exception 'Ce poste est déjà pourvu';
   end if;
   return new;

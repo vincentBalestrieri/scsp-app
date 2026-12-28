@@ -3,7 +3,7 @@
    Données et droits : Supabase (voir supabase/schema.sql). Aucun framework. */
 'use strict';
 (function () {
-  const VERSION = '1.3.0';
+  const VERSION = '1.4.0';
   const CFG = window.SCSP_CONFIG || {};
   const STADE = 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE';
   const root = document.getElementById('app');
@@ -82,7 +82,7 @@
   }
   majFormats();
   // « 3 joueurs » ; en anglais le mot est traduit puis mis au pluriel (« 1 player », « 2 matches »).
-  const PLURIEL_EN = { match: 'matches', 'called up': 'called up', coming: 'coming', 'not coming': 'not coming' };
+  const PLURIEL_EN = { match: 'matches', 'called up': 'called up', coming: 'coming', 'not coming': 'not coming', 'signed up': 'signed up' };
   function pluriel(n, mot) {
     if (!anglais()) return `${n} ${mot}${n > 1 ? 's' : ''}`;
     const m = tr(mot);
@@ -186,6 +186,7 @@
     if (/Invalid login credentials/i.test(m)) return tr(t.invalid_credentials);
     if (/already (been )?registered/i.test(m)) return tr(t.user_already_exists);
     if (/row-level security|permission denied/i.test(m)) return tr(t[42501]);
+    if (/matchs_postes/.test(m)) return tr('Liste de postes refusée : 12 postes au plus, de 1 à 20 places chacun, avec des noms différents.');
     if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return tr('Pas de connexion internet. Réessayez.');
     return tr(m);
   }
@@ -247,7 +248,7 @@
     msgs: {}, plus: {}, last: {}, unread: {}, cites: {}, vus: new Set(),
     notifReg: { mentions: true, prives: true, coupes: [] }, notifEtat: 'inconnu',
     photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
-    comptes: null, bureauFiltre: '', importPlan: null, retours: null, retoursVue: 'a-traiter', ideeDepuis: '',
+    comptes: null, bureauFiltre: '', importPlan: null, retours: null, retoursVue: 'a-traiter', ideeDepuis: '', postesEdit: null,
     cal: { mode: 'avenir', filtre: null, type: 'tout' }, eqCat: null,
     authMode: 'login', recovery: false,
     channel: null, loadedAt: 0, pollTimer: null, pendingRender: false, nav: 0,
@@ -278,6 +279,12 @@
   const coachStrict = () => ordreCats(new Set(adhDe(S.me.id).filter((a) => a.fonction === 'coach').map((a) => a.categorie)));
   const mesJoueurs = () => S.joueurs.filter((j) => j.compte === S.me.id || S.resp.some((r) => r.joueur_id === j.id && r.user_id === S.me.id));
   const placesPoste = (p) => ({ Buvette: 2, Installation: 3, Rangement: 3 }[p] || 1);
+  // Postes de bénévoles d'un match : ceux choisis par son coach ou un dirigeant (m.postes), sinon ceux par défaut.
+  const postesDe = (m) => (Array.isArray(m.postes) ? m.postes.map((x) => ({ poste: x.poste, places: x.places }))
+    : (m.postes_requis || []).map((p) => ({ poste: p, places: placesPoste(p) })));
+  const POSTES_PROPOSES = ['Buvette', 'Arbitre central', 'Arbitre de touche', 'Délégué', 'Installation', 'Rangement', 'Goûter', 'Transport'];
+  const MAX_POSTES = 12;
+  const MAX_PLACES = 20;
   // Droit communication : discussion Communication (posts, affiches), donné par un dirigeant
   // (être dirigeant ne le donne pas : un dirigeant qui fait la communication se le donne en plus).
   const aDroitComm = (p) => !!p && p.statut === 'valide' && !!p.communication;
@@ -405,7 +412,7 @@
   }
   function manqueBenevoles(m) {
     let n = 0;
-    for (const p of m.postes_requis || []) n += Math.max(0, placesPoste(p) - S.benev.filter((b) => b.match_id === m.id && b.poste === p).length);
+    for (const { poste, places } of postesDe(m)) n += Math.max(0, places - S.benev.filter((b) => b.match_id === m.id && b.poste === poste).length);
     return n;
   }
   function lienFFF(m) {
@@ -811,7 +818,7 @@
       session: null, me: null, started: false, cats: [], profils: new Map(), adh: [], matchs: [], benev: [], conv: [],
       joueurs: [], resp: [], entr: [], pres: [], msgs: {}, plus: {}, last: {}, unread: {}, vus: new Set(), comptes: null, importPlan: null, retours: null, annonces: [],
       groupes: [], gm: [], bloques: new Set(), eff: {}, discSection: 'club', priveFiltre: '',
-      cal: { mode: 'avenir', filtre: null, type: 'tout' }, photos: {}, envoi: { fil: null, liste: [] }, galerie: {},
+      cal: { mode: 'avenir', filtre: null, type: 'tout' }, photos: {}, envoi: { fil: null, liste: [] }, galerie: {}, postesEdit: null,
     });
     fermerPhoto();
     try { if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch (e) { /* rien */ }
@@ -1012,6 +1019,7 @@
 
   window.addEventListener('hashchange', () => {
     S.nav += 1;
+    S.postesEdit = null;
     // La bulle 💡 note l'écran d'où part l'idée ou le problème (titre affiché avant de changer de page).
     if (route().nom === 'idee') { const t = document.getElementById('titre'); S.ideeDepuis = t ? t.textContent.slice(0, 100) : ''; }
     S.pendingRender = false;
@@ -1099,10 +1107,10 @@
     for (const m of S.matchs) {
       if (m.jour < t || m.jour > dans21) continue;
       const maCat = isDir() || !m.categorie || cats.has(m.categorie);
-      for (const p of m.postes_requis || []) {
+      for (const { poste: p, places } of postesDe(m)) {
         if (!maCat && !(m.domicile && p === 'Buvette')) continue;
         const pris = S.benev.filter((b) => b.match_id === m.id && b.poste === p);
-        const reste = placesPoste(p) - pris.length;
+        const reste = places - pris.length;
         if (reste > 0 && !pris.some((b) => b.user_id === S.me.id)) besoins.push({ m, p, reste });
       }
     }
@@ -1830,17 +1838,22 @@
   }
 
   function sectionBenevoles(m) {
-    const postes = m.postes_requis || [];
+    const postes = postesDe(m);
+    const noms = postes.map((x) => x.poste);
     const inscrits = S.benev.filter((b) => b.match_id === m.id);
-    const hors = inscrits.filter((b) => !postes.includes(b.poste));
-    if (!postes.length && !hors.length) return '';
+    const hors = inscrits.filter((b) => !noms.includes(b.poste));
     const passe = m.jour < today();
+    // Le coach de la catégorie ou un dirigeant choisit les postes et le nombre de bénévoles (avant le match).
+    const regle = !passe && isCoach(m.categorie);
+    if (regle && S.postesEdit === m.id) return reglagePostes(m, postes, inscrits);
+    if (!postes.length && !hors.length && !regle) return '';
     if (passe && !inscrits.length) return '';
     let h = `<section class="carte"><h3>${tr(passe ? 'Merci aux bénévoles' : 'Bénévoles')}</h3>`;
-    for (const p of postes) {
+    if (!postes.length && !passe) h += `<p class="discret">${tr('Aucun bénévole demandé pour ce match.')}</p>`;
+    for (const { poste: p, places } of postes) {
       const liste = inscrits.filter((b) => b.poste === p);
       if (passe && !liste.length) continue;
-      const reste = placesPoste(p) - liste.length;
+      const reste = places - liste.length;
       const moi = liste.some((b) => b.user_id === S.me.id);
       const libres = anglais() ? `${pluriel(reste, 'place')} ${tr('libre')}` : `${pluriel(reste, 'place')} libre${reste > 1 ? 's' : ''}`;
       h += `<div class="poste"><div class="p-tete"><b>${esc(tr(p))}</b>${passe ? '' : `<span class="${reste > 0 ? 'manque' : 'ok'}">${reste > 0 ? libres : tr('Complet')}</span>`}</div>`;
@@ -1858,7 +1871,38 @@
     if (hors.length) {
       h += `<div class="poste hors-besoin"><p>${tr('Inscriptions qui ne sont plus nécessaires :')}</p><ul class="noms">${hors.map((b) => `<li>${esc(tr(b.poste))} : ${esc(nomDe(b.user_id))}${b.user_id === S.me.id || isDir() ? ` <button class="lien" data-act="desinscrire" data-id="${b.id}">${tr('retirer')}</button>` : ''}</li>`).join('')}</ul></div>`;
     }
+    if (regle) h += `<div class="boutons regler-postes"><button class="btn sec petit" data-act="postes-modifier" data-id="${m.id}">${tr(postes.length ? 'Modifier les postes' : 'Demander des bénévoles')}</button></div>`;
     return `${h}</section>`;
+  }
+
+  // Réglage des postes : nombre de places (− / +), retrait, ajout d'un poste proposé ou libre, retour aux postes par défaut.
+  // Chaque changement est enregistré tout de suite.
+  function reglagePostes(m, postes, inscrits) {
+    let h = `<section class="carte reglage-postes"><h3>${tr('Bénévoles')}</h3>
+      <p class="discret">${tr('Choisissez les postes et le nombre de bénévoles pour ce match. Chaque changement est enregistré tout de suite.')}</p>`;
+    if (!postes.length) h += `<p class="discret">${tr('Aucun bénévole demandé pour ce match.')}</p>`;
+    postes.forEach(({ poste, places }, i) => {
+      const n = inscrits.filter((b) => b.poste === poste).length;
+      h += `<div class="poste-reglage"><div class="pr-nom"><b>${esc(tr(poste))}</b>${n ? `<span class="discret">${pluriel(n, 'inscrit')}</span>` : ''}</div>
+        <div class="compteur" role="group" aria-label="${esc(tr('Places pour {p}', { p: tr(poste) }))}">
+          <button type="button" class="btn sec petit rond" data-act="poste-places" data-id="${m.id}" data-i="${i}" data-pas="-1" aria-label="${tr('Une place de moins')}"${places <= 1 ? ' disabled' : ''}>−</button>
+          <span class="nb" aria-live="polite">${places}</span>
+          <button type="button" class="btn sec petit rond" data-act="poste-places" data-id="${m.id}" data-i="${i}" data-pas="1" aria-label="${tr('Une place de plus')}"${places >= MAX_PLACES ? ' disabled' : ''}>+</button>
+        </div>
+        <button type="button" class="lien" data-act="poste-retirer" data-id="${m.id}" data-i="${i}">${tr('retirer')}</button></div>`;
+    });
+    if (postes.length < MAX_POSTES) {
+      const deja = new Set(postes.map((x) => x.poste.toLowerCase()));
+      const proposes = POSTES_PROPOSES.filter((p) => !deja.has(p.toLowerCase()));
+      h += `<form class="ajout-poste" data-form="poste-ajouter" data-id="${m.id}"><div class="ajout"><select name="choix" data-change="poste-choix" aria-label="${tr('Poste à ajouter')}"><option value="">${tr('Ajouter un poste…')}</option>${proposes.map((p) => `<option value="${esc(p)}">${esc(tr(p))}</option>`).join('')}<option value="autre">${tr('Autre…')}</option></select>
+        <button class="btn sec petit">${tr('Ajouter')}</button></div>
+        <label class="champ poste-libre" hidden><span>${tr('Nom du poste')}</span><input name="libre" maxlength="40" autocomplete="off" placeholder="${tr('Ex. : Accueil des équipes')}"></label></form>`;
+    }
+    h += `<div class="boutons"><button type="button" class="btn" data-act="postes-fini">${tr('Terminé')}</button>
+      ${Array.isArray(m.postes) ? `<button type="button" class="btn sec" data-act="postes-defaut" data-id="${m.id}">${tr('Revenir aux postes par défaut')}</button>` : ''}</div>
+      <p class="discret petit-texte">${tr(m.type === 'Match' ? "Par défaut : buvette (2 places) et arbitre central sans arbitre désigné à domicile, arbitre de touche pour le foot à 11."
+        : m.type === 'Événement' ? 'Par défaut : installation (3 places), buvette (2) et rangement (3).' : 'Par défaut : buvette (2 places) à domicile.')}</p></section>`;
+    return h;
   }
 
   function sectionConvocation(m) {
@@ -2556,6 +2600,15 @@
     await reload('resp', 'adh');
   }
 
+  // Enregistre la liste des postes d'un match (null : postes par défaut) et redessine la fiche.
+  function sauverPostes(el, m, liste) {
+    run(el, async () => {
+      const row = await q(sb.from('matchs').update({ postes: liste, maj_le: new Date().toISOString() }).eq('id', m.id).select('*,postes_requis').single());
+      S.matchs = S.matchs.map((x) => (x.id === row.id ? row : x));
+      rendu();
+    });
+  }
+
   const ACT = {
     theme: () => { const t = themeActuel() === 'clair' ? 'sombre' : 'clair'; stock.set(CLE_THEME, t); appliquerTheme(t); },
     // Français ou anglais : l'écran est redessiné tout de suite, sans recharger la page.
@@ -2796,6 +2849,31 @@
       toast('Merci ! Vous êtes inscrit.');
       rendu();
     }),
+    'postes-modifier': (el) => { S.postesEdit = el.dataset.id; rendu(); },
+    'postes-fini': () => { S.postesEdit = null; rendu(); },
+    'poste-places': (el) => {
+      const m = parId(S.matchs, el.dataset.id);
+      if (!m) return;
+      const liste = postesDe(m);
+      const x = liste[Number(el.dataset.i)];
+      if (!x) return;
+      x.places = Math.min(MAX_PLACES, Math.max(1, x.places + Number(el.dataset.pas)));
+      sauverPostes(el, m, liste);
+    },
+    'poste-retirer': (el) => {
+      const m = parId(S.matchs, el.dataset.id);
+      if (!m) return;
+      const liste = postesDe(m);
+      const x = liste[Number(el.dataset.i)];
+      if (!x) return;
+      if (S.benev.some((b) => b.match_id === m.id && b.poste === x.poste)
+        && !demander('Des bénévoles sont inscrits à ce poste. Le retirer quand même ? Leurs noms resteront affichés à part.')) return;
+      sauverPostes(el, m, liste.filter((y) => y !== x));
+    },
+    'postes-defaut': (el) => {
+      const m = parId(S.matchs, el.dataset.id);
+      if (m) sauverPostes(el, m, null);
+    },
     'inscrire-autre': (el) => {
       const sel = el.parentElement.querySelector('select');
       if (!sel.value) { toast('Choisissez une personne', 'err'); return; }
@@ -2981,6 +3059,22 @@
   };
 
   const FORM = {
+    'poste-ajouter': (f) => {
+      const m = parId(S.matchs, f.dataset.id);
+      if (!m) return;
+      const choix = f.elements.choix.value;
+      const nom = (choix === 'autre' ? f.elements.libre.value : choix).replace(/\s+/g, ' ').trim().slice(0, 40).trim();
+      if (!nom) {
+        toast(choix === 'autre' ? 'Écrivez le nom du poste' : 'Choisissez un poste', 'err');
+        (choix === 'autre' ? f.elements.libre : f.elements.choix).focus();
+        return;
+      }
+      const liste = postesDe(m);
+      if (liste.some((x) => x.poste.toLowerCase() === nom.toLowerCase())) { toast('Ce poste est déjà dans la liste', 'err'); return; }
+      if (liste.length >= MAX_POSTES) { toast('12 postes au plus', 'err'); return; }
+      liste.push({ poste: nom, places: placesPoste(nom) });
+      sauverPostes(f.querySelector('button:not([type=button])'), m, liste);
+    },
     annonce: (f) => {
       const e = f.elements;
       const row = { type: e.type.value === 'nouveautes' ? 'nouveautes' : 'info', titre: e.titre.value.trim(), texte: e.texte.value.trim(), jusqu_au: e.jusqu_au.value || null };
@@ -3276,6 +3370,11 @@
   };
 
   const CHG = {
+    'poste-choix': (el) => {
+      const libre = el.closest('form').querySelector('.poste-libre');
+      libre.hidden = el.value !== 'autre';
+      if (!libre.hidden) libre.querySelector('input').focus();
+    },
     'cal-filtre': (el) => { S.cal.filtre = el.value; rendu(); },
     'groupe-membre': () => majCompteGroupe(),
     'notif-reglage': (el) => sauverReglagesNotifs({ [el.dataset.cle]: el.checked }),
