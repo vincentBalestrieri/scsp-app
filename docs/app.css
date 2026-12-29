@@ -695,3 +695,7 @@ label.fichier { cursor: pointer; }
 .retours-lien .ri.ri-bus { color: var(--accent); }
 #doc-visio { position: fixed; inset: 0; z-index: 61; background: #0b0b0c; color: #fff; display: flex; flex-direction: column; }
 .jours-mb .coche { margin: .3rem 0; }
+/* Jour visé depuis un match ou l'accueil : pas caché sous la barre du haut, et mis en avant un instant. */
+.mb-jour, #mb-permis { scroll-margin-top: calc(var(--haut) + var(--st) + .75rem); }
+.carte.mb-cible { animation: mb-cible 2.4s ease-out; }
+@keyframes mb-cible { 0%, 35% { box-shadow: 0 0 0 2px var(--rouge); } 100% { box-shadow: 0 0 0 2px transparent; } }

@@ -3,7 +3,7 @@
    Données et droits : Supabase (voir supabase/schema.sql). Aucun framework. */
 'use strict';
 (function () {
-  const VERSION = '1.5.0';
+  const VERSION = '1.5.1';
   const CFG = window.SCSP_CONFIG || {};
   const STADE = 'STADE DE LA MOUTTE 1, RUE DE LA MOUTTE, 03500 ST POURCAIN SUR SIOULE';
   const root = document.getElementById('app');
@@ -2134,7 +2134,16 @@
   }
 
   function vueMinibus(r) {
-    if (r.a === 'permis') setTimeout(() => { const c = document.getElementById('mb-permis'); if (c) c.scrollIntoView({ block: 'start' }); }, 0);
+    // #/minibus/permis : ma carte Permis ; #/minibus/<jour> (depuis un match ou l'accueil) : les minibus de ce jour.
+    const cible = r.a === 'permis' ? 'mb-permis' : /^\d{4}-\d{2}-\d{2}$/.test(r.a || '') ? `mb-${r.a}` : '';
+    if (cible) {
+      setTimeout(() => {
+        const c = document.getElementById(cible);
+        if (!c) return;
+        c.scrollIntoView({ block: 'start' });
+        if (cible !== 'mb-permis' && c.nextElementSibling) c.nextElementSibling.classList.add('mb-cible');
+      }, 0);
+    }
     const bus = busActifs();
     const jours = S.mbReg.jours.slice().sort();
     const nomsJours = jours.map((j) => (anglais() ? tr(JOURS_SEMAINE[j - 1]) : tr(JOURS_SEMAINE[j - 1]).toLowerCase()));
@@ -2142,10 +2151,12 @@
       ? tr('Les minibus partent automatiquement avec les deux déplacements les plus lointains du jour ({j}). Un dirigeant peut changer.', { j: nomsJours.join(', ') || tr('aucun jour') })
       : tr('Le minibus part automatiquement avec le déplacement le plus lointain du jour ({j}). Un dirigeant peut changer.', { j: nomsJours.join(', ') || tr('aucun jour') })}</p></section>`;
     const liste = joursMinibus(6);
+    // Un jour visé au-delà des six semaines (match lointain) est montré aussi.
+    if (cible && cible !== 'mb-permis' && r.a >= today() && !liste.includes(r.a)) { liste.push(r.a); liste.sort(); }
     if (!liste.length) h += `<div class="vide">${tr('Aucun déplacement prévu dans les six prochaines semaines.')}</div>`;
     for (const j of liste) {
       const att = attributionMinibus(j);
-      h += `<h3 class="titre-section">${esc(jourLong(j))}</h3><section class="carte">${bus.map((b) => ligneBus(j, b, att.get(b.id))).join('')}</section>`;
+      h += `<h3 class="titre-section mb-jour" id="mb-${j}">${esc(jourLong(j))}</h3><section class="carte">${bus.map((b) => ligneBus(j, b, att.get(b.id))).join('')}</section>`;
     }
     if (isDir()) {
       h += `<form class="carte" data-form="mb-autre-date"><h3>${tr('Réserver un minibus pour une autre date')}</h3>
@@ -2243,7 +2254,7 @@
       for (const [bus, a] of attributionMinibus(j)) {
         if (!aConduire(a)) continue;
         const c = conducteurDe(j, bus);
-        lignes.push(`<a class="besoin-ligne" href="#/minibus"><div><b>${esc(nomBus(bus))}</b> · ${esc(jourCourt(j))}<br>
+        lignes.push(`<a class="besoin-ligne" href="#/minibus/${j}"><div><b>${esc(nomBus(bus))}</b> · ${esc(jourCourt(j))}<br>
           <span class="discret">${a.m ? `${esc(titreCourt(a.m))} ${esc(adversaireTexte(a.m))}` : esc(a.motif)}</span></div>
           <span class="${c ? 'ok' : 'manque'} petit-etat">${c ? esc(prenomDe(c.user_id)) : tr('Conducteur recherché')}</span></a>`);
       }
@@ -2258,7 +2269,7 @@
     return `<section class="carte"><h3>${tr('Minibus')}</h3>${bus.map((b) => {
       const c = conducteurDe(m.jour, b);
       return `<p><b>${esc(nomBus(b))}</b> ${tr('part avec cette équipe.')} ${c ? tr('Conducteur : {p}', { p: esc(nomDe(c.user_id)) }) : `<span class="manque">${tr('Conducteur recherché')}</span>`}</p>`;
-    }).join('')}<a class="btn sec petit" href="#/minibus">${tr('Voir les minibus')}</a></section>`;
+    }).join('')}<a class="btn sec petit" href="#/minibus/${m.jour}">${tr('Voir les minibus')}</a></section>`;
   }
 
   // Distance des déplacements : calculée depuis l'adresse du lieu (Géoplateforme de l'IGN, service public gratuit),
